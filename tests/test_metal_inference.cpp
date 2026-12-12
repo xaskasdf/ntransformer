@@ -1,0 +1,59 @@
+#include "model/transformer.h"
+#include "core/device.h"
+#ifdef NT_ANE
+#include "ane/vendor/ane_bridge.h"
+#endif
+#include <vector>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+static std::vector<float> run(const char* path, bool streaming, bool sequential, bool ane) {
+    setenv("NT_ANE_LAYERS", ane ? "1" : "0", 1);
+    nt::Transformer model;
+    if (!model.load(path, 64, streaming)) return {};
+    const int tokens[] = {1, 7, 15, 19, 21, 35, 11};
+    float* logits = nullptr;
+    if (sequential) {
+        for (int i = 0; i < 7; ++i) logits = model.forward(tokens + i, 1, i);
+    } else logits = model.forward(tokens, 7, 0);
+    std::vector<float> result(model.config().vocab_size);
+    nt_cuda_memcpy_d2h(result.data(), logits, result.size() * sizeof(float));
+    return result;
+}
+static bool compare(const char* name, const std::vector<float>& ref, const std::vector<float>& actual, double tolerance) {
+    if (ref.empty() || ref.size() != actual.size()) return false;
+    double square_error = 0, square_ref = 0, square_actual = 0, dot = 0, max_error = 0;
+    size_t top_ref = 0, top_actual = 0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+        if (!std::isfinite(ref[i]) || !std::isfinite(actual[i])) return false;
+        double error = actual[i] - ref[i];
+        square_error += error * error; square_ref += double(ref[i]) * ref[i];
+        square_actual += double(actual[i]) * actual[i]; dot += double(actual[i]) * ref[i];
+        if (ref[i] > ref[top_ref]) top_ref = i;
+        if (actual[i] > actual[top_actual]) top_actual = i;
+        max_error = std::fmax(max_error, std::fabs(error));
+    }
+    double relative = std::sqrt(square_error / std::fmax(square_ref, 1e-30));
+    double cosine = dot / std::sqrt(square_ref * square_actual);
+    std::printf("%s relative L2=%g max abs=%g cosine=%g top1=%zu/%zu\n", name, relative, max_error, cosine, top_ref, top_actual);
+    return relative < tolerance && cosine > .999 && top_ref == top_actual;
+}
+int main() {
+    const char* path = std::getenv("NT_TEST_MODEL");
+    if (!path) { std::puts("SKIP: set NT_TEST_MODEL to a small Llama GGUF"); return 77; }
+    auto ref = run(path, false, true, false);
+    if (!compare("batched prefill vs sequential", ref, run(path, false, false, false), .003)) return 1;
+    // Force disk/staging paths even for a small resident model.
+    setenv("GPUNVME_MAX_VRAM_LAYERS", "0", 1);
+    setenv("GPUNVME_MAX_RAM_LAYERS", "0", 1);
+    if (!compare("streamed vs resident", ref, run(path, true, false, false), .003)) return 1;
+#ifdef NT_ANE
+    size_t before = nt::ane::FusedFFN::evaluation_count();
+    // This opt-in backend computes gate/up in FP16. Require the same greedy
+    // decision and cosine > .999, and separately bound/report relative L2.
+    if (!compare("ANE first FFN vs Metal (approximate FP16)", ref, run(path, false, false, true), .03)) return 1;
+    if (nt::ane::FusedFFN::evaluation_count() <= before) { std::puts("FAIL: ANE did not execute; use Q8_0/F16/F32 weights"); return 1; }
+#endif
+    return 0;
+}

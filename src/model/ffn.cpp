@@ -1,6 +1,10 @@
 #include "ffn.h"
 #include "../cuda/kernels.h"
 #include <cstdio>
+#include <cmath>
+#ifdef NT_ANE
+#include "core/device.h"
+#endif
 
 namespace nt {
 
@@ -13,6 +17,16 @@ void FFN::init(
     intermediate_size_ = config.intermediate_size;
     layer_idx_         = layer_idx;
 
+#ifdef NT_ANE
+    ane_ffn_.reset();
+    const char* limit = std::getenv("NT_ANE_LAYERS");
+    if (limit && layer_idx >= 0 && layer_idx < std::atoi(limit)) {
+        CUDADevice::instance().synchronize();
+        ane_ffn_ = ane::FusedFFN::create(w_gate.data(), w_up.data(), w_down.data(),
+            w_gate.dtype(), w_up.dtype(), w_down.dtype(), hidden_size_, intermediate_size_, false);
+        fprintf(stderr, "ANE FFN layer %d: %s\n", layer_idx, ane_ffn_ ? "compiled (prefill only)" : "Metal fallback");
+    }
+#endif
     gate_dtype_ = w_gate.dtype();
     up_dtype_   = w_up.dtype();
     down_dtype_ = w_down.dtype();
@@ -56,6 +70,9 @@ void FFN::set_delta(const void* u_gate, const void* v_gate,
 
 void FFN::set_weights(const void* gate, const void* up, const void* down,
                       DType gate_dt, DType up_dt, DType down_dt) {
+#ifdef NT_ANE
+    ane_ffn_.reset(); // streamed weights can change at the same address
+#endif
     delta_mode_ = false;  // Explicit weights disable delta mode
     gate_dtype_ = gate_dt;
     up_dtype_   = up_dt;
@@ -92,7 +109,28 @@ void FFN::forward(
 
     float* gate_buf = workspace_;
     float* up_buf = gate_buf + seq_len * intermediate_size_;
+#ifdef NT_ANE
+    if (ane_ffn_ && !delta_mode_ && seq_len > 1) {
+        CUDADevice::instance().synchronize();
+        if (ane_ffn_->forward(gate_buf, input, seq_len)) {
+            cuda::launch_gemm(output, w_down_.data(), gate_buf, seq_len, hidden_size_, intermediate_size_, down_dtype_, stream);
+            return;
+        }
+        fprintf(stderr, "ANE FFN evaluation failed; disabling layer %d\n", layer_idx_);
+        ane_ffn_.reset();
+    }
+#endif
 
+#ifdef NT_METAL
+    if (!delta_mode_ && seq_len > 1) {
+        cuda::launch_gemm(gate_buf, w_gate_.data(), input, seq_len, intermediate_size_, hidden_size_, gate_dtype_, stream);
+        cuda::launch_gemm(up_buf, w_up_.data(), input, seq_len, intermediate_size_, hidden_size_, up_dtype_, stream);
+        cuda::launch_silu_mul(gate_buf, gate_buf, up_buf, seq_len * intermediate_size_, stream);
+        cuda::launch_gemm(output, w_down_.data(), gate_buf, seq_len, hidden_size_, intermediate_size_, down_dtype_, stream);
+
+        return;
+    }
+#endif
     for (int t = 0; t < seq_len; t++) {
         const float* inp = input + t * hidden_size_;
         float* gate_out = gate_buf + t * intermediate_size_;

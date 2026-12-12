@@ -9,6 +9,9 @@
 
 namespace nt {
 namespace cuda {
+#ifdef NT_METAL
+void launch_gemm(float* C, const void* W, const float* A, int M, int N, int K, DType type, void* stream);
+#endif
 
 // RMSNorm
 void launch_rmsnorm(

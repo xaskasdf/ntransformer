@@ -53,6 +53,12 @@ public:
     void  wait_event(StreamType st, void* event);
     float elapsed_ms(void* start, void* end);
 
+#ifdef NT_METAL
+    void begin_batch(StreamType st = STREAM_COMPUTE);
+    void end_batch(StreamType st = STREAM_COMPUTE);
+    void wait_event_host(void* event);
+#endif
+
     // Memory info
     size_t free_vram() const;
     size_t total_vram() const;

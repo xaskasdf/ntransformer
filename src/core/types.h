@@ -306,7 +306,7 @@ inline DType ggml_to_dtype(GGMLType t) {
 #define NT_CHECK(cond, msg) \
     do { if (!(cond)) { fprintf(stderr, "NT ERROR: %s at %s:%d\n", msg, __FILE__, __LINE__); abort(); } } while(0)
 
-#if defined(__CUDACC__) || defined(__HIPCC__)
+#if defined(__CUDACC__) || defined(__HIPCC__) || defined(NT_METAL)
 #define NT_CUDA_CHECK(err) \
     do { cudaError_t e = (err); if (e != cudaSuccess) { \
         fprintf(stderr, "CUDA error: %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); abort(); \

@@ -1,0 +1,140 @@
+#include "ffn.h"
+#include "vendor/ane_bridge.h"
+#import <Foundation/Foundation.h>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <vector>
+#include <algorithm>
+
+namespace nt::ane {
+namespace {
+constexpr int spatial = 32; // 64-byte rows: do not assume compact single-token IOSurfaces
+std::recursive_mutex runtime_mutex;
+size_t evaluations = 0;
+float half_value(uint16_t bits) {
+    __fp16 value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+std::vector<float> unpack(const void* weights, DType type, size_t count) {
+    if (!weights || (type != DType::F32 && type != DType::F16 && type != DType::Q8_0)) return {};
+    if (type == DType::Q8_0 && count % 32) return {};
+    std::vector<float> result(count);
+    for (size_t i = 0; i < count; ++i) {
+        if (type == DType::F32) result[i] = static_cast<const float*>(weights)[i];
+        else if (type == DType::F16) result[i] = half_value(static_cast<const uint16_t*>(weights)[i]);
+        else {
+            const auto* block = static_cast<const uint8_t*>(weights) + (i / 32) * 34;
+            uint16_t scale; std::memcpy(&scale, block, 2);
+            result[i] = half_value(scale) * reinterpret_cast<const int8_t*>(block + 2)[i % 32];
+        }
+        if (!std::isfinite(result[i]) || std::fabs(result[i]) > 65504.f) return {};
+    }
+    return result;
+}
+NSString* conv(NSString* output, NSString* input, NSString* weight, int out, int in) {
+    return [NSString stringWithFormat:
+        @"tensor<fp16, [%d,%d,1,1]> %@ = const()[name=string(\"%@\"), val=tensor<fp16, [%d,%d,1,1]>(BLOBFILE(path=string(\"@model_path/weights/%@.bin\"), offset=uint64(64)))];\n"
+         "tensor<fp16, [1,%d,1,%d]> %@ = conv(dilations=d, groups=g, pad=p, pad_type=pt, strides=s, weight=%@, x=%@)[name=string(\"%@\")];\n",
+        out,in,weight,weight,out,in,weight,out,spatial,output,weight,input,output];
+}
+}
+struct FusedFFN::Impl {
+    ANEKernelHandle* kernel = nullptr;
+    int hidden = 0, outputs = 0;
+    std::vector<__fp16> input, output;
+    ~Impl() { ane_bridge_free(kernel); }
+};
+FusedFFN::~FusedFFN() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    impl_.reset();
+}
+size_t FusedFFN::evaluation_count() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    return evaluations;
+}
+std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, const void* down,
+    DType gt, DType ut, DType dt, int hidden, int intermediate, bool fuse_down) {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    // Bound compilation memory and avoid the historical per-process compile exhaustion.
+    if (hidden <= 0 || intermediate <= 0 || hidden % 32 || intermediate % 32 ||
+        size_t(hidden) * intermediate > (128ULL << 20) / 6 ||
+        ane_bridge_get_compile_count() >= 64 || ane_bridge_init() != 0) return {};
+    @autoreleasepool {
+        const size_t count = size_t(hidden) * intermediate;
+        const void* sources[] = {gate, up, down};
+        const DType types[] = {gt, ut, dt};
+        std::vector<uint8_t> blobs[3];
+        for (int i = 0; i < (fuse_down ? 3 : 2); ++i) {
+            auto values = unpack(sources[i], types[i], count);
+            if (values.empty()) return {};
+            size_t bytes = 0;
+            uint8_t* blob = ane_bridge_build_weight_blob(values.data(), i == 2 ? hidden : intermediate,
+                i == 2 ? intermediate : hidden, &bytes);
+            if (!blob) return {};
+            blobs[i].assign(blob, blob + bytes);
+            ane_bridge_free_blob(blob);
+        }
+        NSMutableString* mil = [NSMutableString stringWithFormat:
+            @"program(1.3)\n[buildInfo = dict<string, string>({{\"coremlc-component-MIL\", \"3510.2.1\"}, {\"coremlc-version\", \"3505.4.1\"}, {\"coremltools-component-milinternal\", \"\"}, {\"coremltools-version\", \"9.0\"}})]\n{\nfunc main<ios18>(tensor<fp16, [1,%d,1,%d]> x) {\n"
+            "string pt = const()[name=string(\"pt\"), val=string(\"valid\")];\n"
+            "tensor<int32,[2]> s = const()[name=string(\"s\"), val=tensor<int32,[2]>([1,1])];\n"
+            "tensor<int32,[2]> d = const()[name=string(\"d\"), val=tensor<int32,[2]>([1,1])];\n"
+            "tensor<int32,[4]> p = const()[name=string(\"p\"), val=tensor<int32,[4]>([0,0,0,0])];\n"
+            "int32 g = const()[name=string(\"g\"), val=int32(1)];\n", hidden, spatial];
+        [mil appendString:conv(@"gate", @"x", @"wg", intermediate, hidden)];
+        [mil appendString:conv(@"up", @"x", @"wu", intermediate, hidden)];
+        [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> sig = sigmoid(x=gate)[name=string(\"sig\")];\n",intermediate,spatial];
+        [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> silu = mul(x=gate,y=sig)[name=string(\"silu\")];\n",intermediate,spatial];
+        [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> act = mul(x=silu,y=up)[name=string(\"act\")];\n",intermediate,spatial];
+        if (fuse_down) {
+            [mil appendString:conv(@"out", @"act", @"wd", hidden, intermediate)];
+            [mil appendString:@"} -> (out);\n}\n"];
+        } else [mil appendString:@"} -> (act);\n}\n"];
+        const char* names[] = {"@model_path/weights/wg.bin", "@model_path/weights/wu.bin", "@model_path/weights/wd.bin"};
+        const uint8_t* data[] = {blobs[0].data(), blobs[1].data(), blobs[2].data()};
+        size_t sizes[] = {blobs[0].size(), blobs[1].size(), blobs[2].size()};
+        size_t io_bytes = size_t(hidden) * spatial * sizeof(__fp16);
+        auto result = std::shared_ptr<FusedFFN>(new FusedFFN);
+        result->impl_ = std::make_unique<Impl>();
+        auto& impl = *result->impl_;
+        impl.hidden = hidden;
+        impl.outputs = fuse_down ? hidden : intermediate;
+        size_t output_bytes = size_t(impl.outputs) * spatial * sizeof(__fp16);
+        impl.kernel = ane_bridge_compile_multi_weights(mil.UTF8String, [mil lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
+            names, data, sizes, fuse_down ? 3 : 2, 1, &io_bytes, 1, &output_bytes);
+        if (!impl.kernel) { result->impl_.reset(); return {}; }
+        impl.input.resize(size_t(hidden) * spatial);
+        impl.output.resize(size_t(impl.outputs) * spatial);
+        return result;
+    }
+}
+bool FusedFFN::forward(float* output, const float* input, int tokens) {
+    if (!output || !input || tokens <= 0) return false;
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    auto& p = *impl_;
+    // Stage the whole result: callers may alias input/output; failures must not partially overwrite input.
+    std::vector<float> result(size_t(tokens) * p.outputs);
+    for (int start = 0; start < tokens; start += spatial) {
+        int n = std::min(spatial, tokens - start);
+        std::fill(p.input.begin(), p.input.end(), __fp16(0));
+        for (int c = 0; c < p.hidden; ++c) for (int t = 0; t < n; ++t) {
+            float value = input[size_t(start + t) * p.hidden + c];
+            if (!std::isfinite(value) || std::fabs(value) > 65504.f) return false;
+            p.input[size_t(c) * spatial + t] = value;
+        }
+        size_t bytes = p.input.size() * sizeof(__fp16);
+        if (!ane_bridge_write_input(p.kernel, 0, p.input.data(), bytes) || !ane_bridge_eval(p.kernel) ||
+            !ane_bridge_read_output(p.kernel, 0, p.output.data(), p.output.size() * sizeof(__fp16))) return false;
+        for (int c = 0; c < p.outputs; ++c) for (int t = 0; t < n; ++t) {
+            float value = float(p.output[size_t(c) * spatial + t]);
+            if (!std::isfinite(value)) return false;
+            result[size_t(start + t) * p.outputs + c] = value;
+        }
+    }
+    std::copy(result.begin(), result.end(), output);
+    ++evaluations;
+    return true;
+}
+}

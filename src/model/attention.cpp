@@ -141,6 +141,13 @@ void Attention::forward(
     int q_dim = n_heads_ * head_dim_;
     int kv_dim = n_kv_heads_ * head_dim_;
 
+#ifdef NT_METAL
+    if (!delta_mode_ && seq_len > 1) {
+        cuda::launch_gemm(q_buf, wq_.data(), input, seq_len, q_dim, hidden_size_, wq_dtype_, stream);
+        cuda::launch_gemm(k_buf, wk_.data(), input, seq_len, kv_dim, hidden_size_, wk_dtype_, stream);
+        cuda::launch_gemm(v_buf, wv_.data(), input, seq_len, kv_dim, hidden_size_, wv_dtype_, stream);
+    } else
+#endif
     for (int t = 0; t < seq_len; t++) {
         const float* inp = input + t * hidden_size_;
         float* q_out = q_buf + t * q_dim;
@@ -197,6 +204,12 @@ void Attention::forward(
     }
 
     // Output projection: attn_out -> output via Wo
+#ifdef NT_METAL
+    if (!delta_mode_ && seq_len > 1) {
+        cuda::launch_gemm(output, wo_.data(), attn_out, seq_len, hidden_size_, q_dim, wo_dtype_, stream);
+        return;
+    }
+#endif
     for (int t = 0; t < seq_len; t++) {
         float* a_out = attn_out + t * q_dim;
         float* out = output + t * hidden_size_;

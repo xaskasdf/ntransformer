@@ -187,6 +187,11 @@ TierConfig TierConfig::compute(int n_layers, size_t layer_bytes,
     size_t vram_avail = (vram_free > vram_reserve) ? (vram_free - vram_reserve) : 0;
     size_t ram_avail  = (ram_free > ram_reserve) ? (ram_free - ram_reserve) : 0;
 
+#ifdef NT_METAL
+    // CPU caches and Metal buffers consume the same physical memory.
+    vram_avail = std::min(vram_avail, ram_avail);
+    ram_avail = 0; // avoid a redundant second copy of weights on UMA
+#endif
     tc.n_vram = std::min(n_layers, (int)(vram_avail / layer_bytes));
     if (max_vram_layers >= 0) tc.n_vram = std::min(tc.n_vram, max_vram_layers);
 

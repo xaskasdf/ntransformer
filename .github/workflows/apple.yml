@@ -1,0 +1,27 @@
+name: Apple compile
+on:
+  push:
+    paths: ['src/**', 'include/**', 'tests/**', 'CMakeLists.txt', '.github/workflows/apple.yml']
+  pull_request:
+    paths: ['src/**', 'include/**', 'tests/**', 'CMakeLists.txt', '.github/workflows/apple.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        ane: ['OFF', 'ON']
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure Apple Silicon
+        run: >-
+          cmake -S . -B build/apple -DUSE_METAL=ON -DUSE_ANE=${{ matrix.ane }}
+          -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Debug
+          -DNTRANSFORMER_BUILD_NTRPU_SIM=OFF -DBUILD_TESTING=ON
+      - name: Compile engine and tests
+        run: cmake --build build/apple --parallel 3
+      # GPU/private ANE execution is validated on a physical Mac; hosted CI
+      # only checks SDK/API compilation and does not claim hardware coverage.

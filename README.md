@@ -9,6 +9,10 @@ High-efficiency C++/CUDA LLM inference engine. Runs Llama 70B on a single RTX 30
 
 ## Key Results
 
+Apple Silicon now has a self-contained Metal Llama backend and an opt-in,
+experimental ANE prefill path. See [Apple Silicon setup and measured limits](docs/APPLE_SILICON.md)
+and the [2026 ANE literature review](docs/research/ANE_2026_UPDATE.md).
+
 | Model | Mode | Decode | VRAM | Notes |
 |-------|------|--------|------|-------|
 | Llama 3.1 8B Q8_0 | Resident | 48.9 tok/s | 10.0 GB | All layers in VRAM |

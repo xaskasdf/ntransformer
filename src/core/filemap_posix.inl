@@ -6,7 +6,12 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#include <mach/mach.h>
+#else
 #include <sys/sysinfo.h>
+#endif
 
 namespace nt {
 
@@ -36,19 +41,37 @@ inline void unmap_file(FileMap& m) {
 }
 
 inline uint64_t host_avail_ram() {
+#ifdef __APPLE__
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    mach_port_t host = mach_host_self();
+    vm_size_t page = 0;
+    host_page_size(host, &page);
+    kern_return_t result = host_statistics64(host, HOST_VM_INFO64,
+        reinterpret_cast<host_info64_t>(&stats), &count);
+    mach_port_deallocate(mach_task_self(), host);
+    return result == KERN_SUCCESS ? uint64_t(stats.free_count + stats.inactive_count) * page : 0;
+#else
     struct sysinfo si;
     if (sysinfo(&si) == 0) {
         return (uint64_t)si.freeram * si.mem_unit + (uint64_t)si.bufferram * si.mem_unit;
     }
     return 0;
+#endif
 }
 
 inline uint64_t host_total_ram() {
+#ifdef __APPLE__
+    uint64_t bytes = 0;
+    size_t size = sizeof(bytes);
+    return sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0 ? bytes : 0;
+#else
     struct sysinfo si;
     if (sysinfo(&si) == 0) {
         return (uint64_t)si.totalram * si.mem_unit;
     }
     return 0;
+#endif
 }
 
 } // namespace nt

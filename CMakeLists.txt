@@ -11,12 +11,26 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(NTRANSFORMER_ENABLE_CUDA "Build the GPU inference engine (CUDA, or HIP with USE_HIP)" ON)
 # Backend selection: USE_HIP=ON targets ROCm/AMD (the .cu kernels are compiled
 # as HIP); OFF keeps the original CUDA/NVIDIA build unchanged.
+option(USE_METAL "Build Apple Silicon Metal inference" OFF)
+option(USE_ANE "Build experimental Apple Neural Engine operations (requires Metal)" OFF)
+if(USE_ANE AND NOT USE_METAL)
+    message(FATAL_ERROR "USE_ANE requires USE_METAL")
+endif()
 option(USE_HIP "Build the GPU kernels with HIP for AMD ROCm targets" OFF)
 option(NTRANSFORMER_BUILD_NTRPU_SIM "Build the CPU-only NTRPU simulator" ON)
 include(CTest)
 
 if(NTRANSFORMER_BUILD_NTRPU_SIM)
     add_subdirectory(src/ntrpu)
+endif()
+
+if(USE_METAL)
+    if(NOT APPLE OR USE_HIP OR USE_GPUNVME OR NTRANSFORMER_BUILD_TRAINING)
+        message(FATAL_ERROR "Metal requires macOS and cannot combine with HIP, GPUNVME or training")
+    endif()
+    enable_language(OBJCXX)
+    add_subdirectory(src/metal)
+    return()
 endif()
 
 if(NOT NTRANSFORMER_ENABLE_CUDA)

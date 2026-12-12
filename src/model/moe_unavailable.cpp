@@ -20,7 +20,7 @@ int reject_arch(const std::string& model_path, const char* arch, const char* nam
     if (!peek.load(model_path)) return -1;
     if (peek.kv_string("general.architecture", "") != arch) return -1;
     fprintf(stderr, "%s (%s) is not available in this build: the MoE engines are "
-            "CUDA-only (rebuild without USE_HIP)\n", name, arch);
+            "unsupported by the selected GPU backend\n", name, arch);
     return 1;
 }
 } // namespace
