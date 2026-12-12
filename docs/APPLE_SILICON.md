@@ -784,3 +784,56 @@ Validación física de esta revisión: **19/19 Debug** (336,19 s), **19/19 Relea
 (198,85 s), con Q8_0 y fallback Q4_K_M; **3/3 Metal sin ANE** con Q8_0 (2,24 s).
 Ningún test omitido. Los hooks de diagnóstico y variantes de escala quedaron
 fuera del código de producción.
+
+### Conversión vectorial de las salidas parciales (2026-12-12)
+
+La conversión de salida usa bloques de cuatro canales por cuatro tokens:
+convierte cuatro valores FP16 juntos, suma las dos partes en FP32 y transpone
+el bloque antes de escribir filas contiguas. Conserva el orden de las sumas,
+la escala, los bloques exteriores de 32 canales y la publicación atómica.
+El programa MIL, los pesos, las evaluaciones ANE y la capacidad de los buffers
+no cambian. Los accesos mediante `memcpy` admiten direcciones sin alineación
+vectorial; solo se escriben las filas válidas del último bloque.
+
+Se usan vectores de Clang sin importar `arm_neon.h`, cuyo `float16_t` global
+colisiona con el tipo de almacenamiento del motor. Las versiones de una y dos
+partes se especializan al compilar, eliminando el bucle dinámico por valor.
+
+Perfil M3/Q8_0 Release, 16 capas, primer request de 32 tokens para compilar,
+dos calentamientos y nueve muestras de 128 tokens:
+
+| Medida | Escalar (`72d35cb`) | Vectorial |
+| --- | ---: | ---: |
+| Mediana del prefill medido (ms) | 670,374 | 653,028 |
+| Tiempo acumulado de salida CPU (ms) | 348,547 | 199,252 |
+| Evaluaciones de tiles, incluida preparación | 720 | 720 |
+
+El tiempo de salida incluye validación de valores, conversión/transposición,
+suma y publicación. La reducción acumulada es **42,8%** en esta ejecución;
+no se atribuye exclusivamente a una instrucción o al comportamiento de caché.
+Los totales incluyen el request preparatorio y los calentamientos. Las
+capacidades de staging coinciden exactamente en ambas ejecuciones.
+
+Las pruebas amplían las longitudes a 1/2/3/4/30/31/32/33/34/35/36/65/7/32,
+incluyendo los restos de cada bloque vectorial, alias, ambos layouts y destinos separados,
+sentinelas y reutilización. Las **408 comparaciones multicapa impresas** de
+Release coinciden con las de `72d35cb`; esto comprueba los mismos errores
+reportados, no identidad bit a bit de todos los logits. Debug conserva también
+las mismas 408 métricas impresas. Pasan **19/19 Release** (198,67 s) y **19/19
+Debug** (332,65 s), con Q8_0, fallback Q4_K_M y sin tests omitidos.
+
+Controles sin perfilado ni consultas de memoria, dos calentamientos y nueve
+muestras, con preparación ANE previa y un proceso nuevo por variante:
+
+| Tokens y orden | Escalar (ms) | Vectorial (ms) | Reducción de mediana |
+| --- | ---: | ---: | ---: |
+| 32, escalar primero | 174,909 | 171,966 | 1,7% |
+| 128, escalar primero | 665,617 | 653,342 | 1,8% |
+| 512, escalar primero | 3058,737 | 2974,969 | 2,7% |
+| 128, vectorial primero | 663,846 | 653,890 | 1,5% |
+
+La repetición inversa conserva la ventaja a 128 tokens. No elimina toda
+variación térmica o por orden y no prueba resultados en otros SoC/modelos.
+La mejora recupera parte del coste de las proyecciones parciales; conserva
+la corrección numérica y no reduce el tamaño de sus salidas ANE.
+[Perfil completo, capacidades y controles](benchmarks/apple-m3-2026-12-12/vector-output.json).

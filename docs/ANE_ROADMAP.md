@@ -27,7 +27,8 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
 - Compilación diferida hasta el primer prefill elegible, con un único intento
   por capa. Reutilización y fallback Q4_K_M comprobados sin recompilar por solicitud.
 - Perfilado opcional por fases dentro de FFN. La transposición de salida por
-  bloques reduce su coste CPU; mediciones guardadas con y sin perfilado.
+  bloques y conversión vectorial reducen su coste CPU; mediciones guardadas
+  con y sin perfilado. Se conservan las métricas de las 408 comparaciones multicapa.
 - Perfil de la sincronización previa a ANE y diagnóstico optativo de huella física
   actual/máxima del proceso, incluyendo carga, primer prefill y destrucción.
 - Tres ciclos de creación/liberación de programas idénticos conservan la ejecución
@@ -49,9 +50,10 @@ Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
    como sobrecarga eliminable. Ampliar la calibración automática a otros modelos,
    formatos y generaciones de Apple; los umbrales actuales solo tienen evidencia
    en M3/Q8_0. Medir contextos mayores y comprobar siempre la ejecución efectiva.
-   Reducir el coste de las proyecciones parciales: la corrección numérica añade
-   aproximadamente 3–7% de latencia y 32–33 MiB de huella con 16 capas en M3,
-   manteniendo los casos de regresión y los umbrales de precisión.
+   Seguir reduciendo el coste de las proyecciones parciales: la conversión
+   vectorial recupera 1,5–2,7% de latencia frente a la suma escalar en los tamaños
+   medidos, pero conserva sus buffers adicionales. Mantener los casos de
+   regresión y los umbrales de precisión en cada optimización.
 2. **Amortización del dispatch.** Comparar tiles mayores y otras fusiones lineales
    contra la ruta actual. Exigir pruebas en ambos lados de cada frontera de tile,
    entradas cambiantes, alias y errores tardíos. No llevar SiLU de nuevo a ANE

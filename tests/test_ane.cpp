@@ -59,7 +59,7 @@ int main() {
     auto pair = nt::ane::FusedFFN::create(gate.data(), up.data(), nullptr, nt::DType::F32,
         nt::DType::F32, nt::DType::F32, hidden, intermediate, nt::ane::FusedFFN::Output::Projections);
     if (!pair) return 1;
-    for (int count : {1, 31, 32, 33, 65, 7, 32}) {
+    for (int count : {1, 2, 3, 4, 30, 31, 32, 33, 34, 35, 36, 65, 7, 32}) {
         // Larger output aliases the input; compare both channels across tile boundaries.
         std::vector<float> values(count * 2 * intermediate), original(count * hidden);
         for (size_t i = 0; i < original.size(); ++i) values[i] = original[i] = std::sin(float(i + count) * .13f);

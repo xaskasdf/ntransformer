@@ -64,6 +64,52 @@ NSString* conv(NSString* output, NSString* input, NSString* weight, int out, int
          "tensor<fp16, [1,%d,1,%d]> %@ = conv(dilations=d, groups=g, pad=p, pad_type=pt, strides=s, weight=%@, x=%@)[name=string(\"%@\")];\n",
         out,in,weight,weight,out,in,weight,out,spatial,output,weight,input,output];
 }
+// Clang vectors avoid importing arm_neon.h's global float16_t typedef, which
+// conflicts with the engine's storage type. memcpy permits unaligned accesses.
+using Half4 = __fp16 __attribute__((ext_vector_type(4)));
+using Float4 = float __attribute__((ext_vector_type(4)));
+template<int Parts>
+void unpack_tile(float* result, const __fp16* source, int outputs, int tokens,
+    int start, int count, bool planar, float inverse_scale) {
+    const size_t stride = planar ? outputs / 2 : outputs;
+    const size_t part_stride = size_t(outputs) * spatial;
+    // create() admits only channel counts divisible by 32. The source tile
+    // always has 32 positions, even when fewer destination tokens are valid.
+    for (int plane = 0; plane < (planar ? 2 : 1); ++plane) {
+        for (size_t channel = 0; channel < stride; channel += 32) {
+            for (int t = 0; t < count; t += 4) {
+                for (size_t c = channel; c < channel + 32; c += 4) {
+                    Float4 values[4];
+                    for (int lane = 0; lane < 4; ++lane) {
+                        const __fp16* src = source + (size_t(plane) * stride + c + lane) * spatial + t;
+                        Half4 first;
+                        std::memcpy(&first, src, sizeof(first));
+                        Float4 sum = Float4{0.f, 0.f, 0.f, 0.f} + __builtin_convertvector(first, Float4);
+                        if constexpr (Parts == 2) {
+                            Half4 second;
+                            std::memcpy(&second, src + part_stride, sizeof(second));
+                            sum += __builtin_convertvector(second, Float4);
+                        }
+                        values[lane] = sum * inverse_scale;
+                    }
+                    Float4 ab0 = __builtin_shufflevector(values[0], values[1], 0, 4, 1, 5);
+                    Float4 ab1 = __builtin_shufflevector(values[0], values[1], 2, 6, 3, 7);
+                    Float4 cd0 = __builtin_shufflevector(values[2], values[3], 0, 4, 1, 5);
+                    Float4 cd1 = __builtin_shufflevector(values[2], values[3], 2, 6, 3, 7);
+                    Float4 rows[] = {
+                        __builtin_shufflevector(ab0, cd0, 0, 1, 4, 5),
+                        __builtin_shufflevector(ab0, cd0, 2, 3, 6, 7),
+                        __builtin_shufflevector(ab1, cd1, 0, 1, 4, 5),
+                        __builtin_shufflevector(ab1, cd1, 2, 3, 6, 7)};
+                    for (int row = 0; row < std::min(4, count - t); ++row) {
+                        float* dst = result + (size_t(plane) * tokens + start + t + row) * stride + c;
+                        std::memcpy(dst, &rows[row], sizeof(Float4));
+                    }
+                }
+            }
+        }
+    }
+}
 }
 struct FusedFFN::Impl {
     ANEKernelHandle* kernel = nullptr;
@@ -318,28 +364,13 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
             if (scale == 1.f) return false;
             scale = 1.f;
         }
-        const size_t stride = planar ? p.outputs / 2 : p.outputs;
         ProfileScope output_time(profile_data.output_ms);
-        // Transpose in small blocks: traversing all 32 token rows per channel
-        // can thrash cache sets when output rows have power-of-two strides.
         // The only scales are 1 and 16, so this reciprocal is exact in FP32.
         const float inverse_scale = 1.f / scale;
-        for (int plane = 0; plane < (planar ? 2 : 1); ++plane) {
-            for (size_t channel = 0; channel < stride; channel += 32) {
-                size_t end = std::min(channel + 32, stride);
-                for (int tile_token = 0; tile_token < n; tile_token += 4) {
-                    for (int t = tile_token; t < std::min(tile_token + 4, n); ++t) {
-                        float* row = staging.result.data() + (size_t(plane) * tokens + start + t) * stride;
-                        for (size_t c = channel; c < end; ++c) {
-                            float sum = 0.f;
-                            for (int part = 0; part < p.output_parts; ++part)
-                                sum += float(staging.output[(size_t(part) * p.outputs + size_t(plane) * stride + c) * spatial + t]);
-                            row[c] = sum * inverse_scale;
-                        }
-                    }
-                }
-            }
-        }
+        if (p.output_parts == 2)
+            unpack_tile<2>(staging.result.data(), staging.output.data(), p.outputs, tokens, start, n, planar, inverse_scale);
+        else
+            unpack_tile<1>(staging.result.data(), staging.output.data(), p.outputs, tokens, start, n, planar, inverse_scale);
     }
     {
         ProfileScope output_time(profile_data.output_ms);
