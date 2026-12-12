@@ -1,0 +1,45 @@
+# ANE: objetivos y criterios de avance
+
+El objetivo es mejorar la inferencia Apple Silicon de NTransformer respetando sus
+prioridades: eficiencia de memoria, inferencia útil en hardware local, soporte del
+modelo actual y resultados medidos. Una cifra de TOPS o una compilación exitosa
+no sustituyen latencia de modelo, precisión ni comportamiento correcto del fallback.
+
+## Estado verificado
+
+- Backend Metal autónomo para Llama; ANE optativo para proyecciones gate/up de
+  prefill residente. SiLU, down, atención, KV cache y decode siguen en Metal.
+- Staging reutilizable, salida atómica, buffers liberados al destruir el modelo.
+- Escala de entrada 16 con protección de rango; 120 comparaciones multicapa
+  pasan el criterio numérico en M3, Llama 3.2 1B Q8_0.
+- Benchmark de modelo con sincronización, calentamiento y carga separada.
+
+Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
+
+## Trabajo pendiente y evidencia necesaria
+
+1. **Coste y selección de backend.** Separar conversión/copia/evaluación de ANE
+   y sincronización Metal. Medir prompts cortos y largos, varias capas y memoria
+   máxima. Adoptar umbrales de selección solo con comparaciones reproducibles;
+   una política automática debe comprobar que la ruta elegida realmente ejecuta.
+2. **Amortización del dispatch.** Comparar tiles mayores y otras fusiones lineales
+   contra la ruta actual. Exigir pruebas en ambos lados de cada frontera de tile,
+   entradas cambiantes, alias y errores tardíos. No llevar SiLU de nuevo a ANE
+   sin resolver la pérdida de precisión ya medida.
+3. **Puente y vida útil.** Auditar errores de IOSurface, directorios temporales,
+   modelos idénticos simultáneos y creación/destrucción repetida. Evaluar acceso
+   compartido o e5rt con idénticos pesos/entradas y sincronización explícita;
+   conservar la ruta estable cuando una alternativa no aporte ventaja verificable.
+4. **Cobertura de modelos y calidad.** Ampliar prompts naturales, contexto y
+   evaluación de calidad; medir F16/F32 además de Q8_0. Para otros formatos,
+   justificar el coste de descompresión/compilación y la memoria adicional.
+   Mantener fallback comprobado para formatos o tamaños no admitidos.
+5. **Integración y entrega.** Conservar builds Metal sin ANE, CUDA y HIP;
+   tests físicos en M3 y documentación de límites. Mantener las ramas antiguas
+   del Mac y los modelos fuera del repositorio. Registrar experimentos fallidos
+   para evitar repetirlos; publicar código útil y datos pequeños reproducibles.
+
+La revisión de [literatura](research/ANE_2026_UPDATE.md) orienta los experimentos;
+los resultados de M4/M5 no prueban una mejora en el M3 local. El objetivo permanece
+abierto mientras estas líneas relevantes no estén evaluadas o justificadamente
+descartadas con evidencia.

@@ -199,3 +199,67 @@ más lenta que Metal con siete tokens y queda cerca de Metal con 32/64 tokens.
 La carga/compilación, fuera de las muestras, tomó 176–180 ms con Metal y
 339–377 ms con una capa ANE en esta comparación. Los 17 prefills de cada caso
 híbrido ejecutaron ANE efectivamente. Se mantiene deshabilitado por defecto.
+
+### Escala de proyecciones y validación multicapa (2026-12-12)
+
+Al ampliar los prompts sintéticos hasta 128 tokens, la versión sin escala
+(`27d4325`) excedió el umbral L2 de 0,005 incluso con una sola capa ANE.
+La corrección multiplica la entrada de gate/up por **16** y divide su salida por
+la misma potencia de dos. Se aplica exclusivamente a las proyecciones lineales;
+no cambia los programas Full/Gated ni los pesos. La mejora es compatible con
+pérdidas de rango en intermedios ANE, pero no identifica por sí sola el mecanismo
+interno del hardware. Una escala de 128 también pasó la primera prueba de una
+capa, pero dio mayor error en los casos largos observados; se eligió 16.
+
+Si la entrada escalada no cabe en FP16, se usa escala nativa. Si la proyección
+escalada produce valores no finitos, se reintenta ese tile una sola vez sin escala.
+Si falla también, se conserva la salida del llamador y la FFN vuelve a Metal.
+El test diagonal comprueba este reintento; ciertas entradas grandes también fallan
+a escala nativa en el M3, y se verifica que ese fallo no publique resultados parciales.
+
+Cada modelo se reutiliza para seis prompts de 7/31/32/33/65/128 IDs y tres pasos de
+decode con los mismos tokens. Cada prefill debe ejecutar exactamente el número de
+capas ANE solicitado; decode no debe ejecutar ANE. Se comparan los logits de cada
+paso contra Metal, conservando **L2 < 0,005**, coseno > 0,999 y top-1 idéntico.
+
+| Capas ANE | Peor L2 sin escala | Peor L2 con escala 16 | Casos aprobados actuales |
+|---:|---:|---:|---:|
+| 1 | 0,00827007 | 0,00275494 | 24/24 |
+| 2 | 0,00830733 | 0,00226991 | 24/24 |
+| 4 | 0,00838735 | 0,00235984 | 24/24 |
+| 8 | 0,00803048 | 0,00259818 | 24/24 |
+| 16 | 0,00833442 | 0,00277567 | 24/24 |
+
+Las suites Debug y Release pasan **9/9** tests cada una en M3 con Llama 3.2 1B Q8_0;
+Metal sin ANE pasa **3/3** con Q4_K_M. Las pruebas multicapa
+se ejecutan en procesos separados y usan un bloqueo CTest para evitar cargar varios
+modelos en paralelo. Requieren un modelo compatible con al menos 16 capas para
+ejecutar la matriz completa. Se conservan también las pruebas previas con prompts
+tokenizados y streaming. Esto amplía la evidencia numérica; no constituye una
+evaluación de perplexity ni prueba equivalencia general para otros modelos.
+
+[Resultados por caso, antes y después](benchmarks/apple-m3-2026-12-12/projection-scaling.json).
+
+Rendimiento Release con las 16 capas ANE, 15 muestras tras dos calentamientos:
+
+| Tokens | Metal (ms) | ANE sin escala (ms) | ANE escala 16 (ms) |
+|---:|---:|---:|---:|
+| 7 | 48,058 | 93,621 | 96,363 |
+| 32 | 197,674 | 190,299 | 190,263 |
+| 128 | 806,647 | 756,025 | 754,307 |
+
+Son medianas del prefill completo. La variante corregida reduce la latencia
+respecto de Metal un 3,7% con 32 tokens y un 6,5% con 128 en esta medición, pero
+duplica el coste con siete tokens. El p90 a 128 tokens fue 787,013 ms con ANE frente
+a 807,602 ms con Metal. La carga/compilación con 16 capas tomó 2,8–2,9 segundos,
+frente a unos 0,2 segundos con Metal. Estos datos motivan investigar una selección
+de backend según longitud, no activar ANE indiscriminadamente. Los objetivos
+pendientes están en [ANE_ROADMAP.md](ANE_ROADMAP.md).
+
+```bash
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
+  ctest --test-dir build/apple -R test_ane_layers --output-on-failure
+# Caso aislado, reutilizando el modelo en todos los prompts:
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
+  build/apple/src/metal/test_metal_inference --ane-layers 16
+```

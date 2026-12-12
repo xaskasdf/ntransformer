@@ -137,23 +137,38 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
     p.result.resize(size_t(tokens) * p.outputs);
     for (int start = 0; start < tokens; start += spatial) {
         int n = std::min(spatial, tokens - start);
-        std::fill(p.input.begin(), p.input.end(), __fp16(0));
-        for (int c = 0; c < p.hidden; ++c) for (int t = 0; t < n; ++t) {
-            float value = input[size_t(start + t) * p.hidden + c];
+        // Power-of-two scaling improves small-value projection accuracy on M3.
+        // Only linear projections permit undoing this scale after evaluation.
+        float scale = p.mode == Output::Projections ? 16.f : 1.f;
+        const float* tile = input + size_t(start) * p.hidden;
+        for (size_t i = 0; i < size_t(n) * p.hidden; ++i) {
+            float value = tile[i];
             if (!std::isfinite(value) || std::fabs(value) > 65504.f) return false;
-            p.input[size_t(c) * spatial + t] = value;
+            if (std::fabs(value) > 65504.f / 16.f) scale = 1.f;
         }
-        size_t bytes = p.input.size() * sizeof(__fp16);
-        if (!ane_bridge_write_input(p.kernel, 0, p.input.data(), bytes) || !ane_bridge_eval(p.kernel) ||
-            !ane_bridge_read_output(p.kernel, 0, p.output.data(), p.output.size() * sizeof(__fp16))) return false;
+        for (;;) {
+            std::fill(p.input.begin(), p.input.end(), __fp16(0));
+            for (int c = 0; c < p.hidden; ++c) for (int t = 0; t < n; ++t)
+                p.input[size_t(c) * spatial + t] = tile[size_t(t) * p.hidden + c] * scale;
+            size_t bytes = p.input.size() * sizeof(__fp16);
+            if (!ane_bridge_write_input(p.kernel, 0, p.input.data(), bytes) || !ane_bridge_eval(p.kernel) ||
+                !ane_bridge_read_output(p.kernel, 0, p.output.data(), p.output.size() * sizeof(__fp16))) return false;
+            bool finite = true;
+            for (int c = 0; c < p.outputs; ++c) for (int t = 0; t < n; ++t)
+                finite = std::isfinite(float(p.output[size_t(c) * spatial + t])) && finite;
+            if (finite) break;
+            // Input may fit FP16 while its projection does not. Retry once at
+            // native scale before falling back to Metal; do not publish partial output.
+            if (scale == 1.f) return false;
+            scale = 1.f;
+        }
         const size_t stride = planar ? p.outputs / 2 : p.outputs;
         for (int c = 0; c < p.outputs; ++c) {
             size_t base = planar
                 ? (size_t(c / stride) * tokens + start) * stride + c % stride
                 : size_t(start) * stride + c;
             for (int t = 0; t < n; ++t) {
-                float value = float(p.output[size_t(c) * spatial + t]);
-                if (!std::isfinite(value)) return false;
+                float value = float(p.output[size_t(c) * spatial + t]) / scale;
                 p.result[base + size_t(t) * stride] = value;
             }
         }

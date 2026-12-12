@@ -95,5 +95,27 @@ int main() {
     }
     if (ffn->forward_projections(output.data(), invalid.data(), 1) || output[0] != 123.f) return 1;
     std::puts("PASS: planar projections, scratch reuse, aliasing and later-tile failure atomicity");
+    // Exercise both scaling guards with exactly representable diagonal weights:
+    // 1000*16 fits FP16 but 8*1000*16 overflows; 5000*16 overflows at input.
+    std::fill(gate.begin(), gate.end(), 0.f);
+    for (int c = 0; c < intermediate; ++c) gate[c * hidden + c % hidden] = 8.f;
+    auto scaled = nt::ane::FusedFFN::create(gate.data(), gate.data(), nullptr,
+        nt::DType::F32, nt::DType::F32, nt::DType::F32, hidden, intermediate,
+        nt::ane::FusedFFN::Output::Projections);
+    if (!scaled) return 1;
+    for (float value : {1.f, 1000.f, 5000.f, 20000.f}) {
+        std::vector<float> input(33 * hidden, value), result(33 * 2 * intermediate, 123.f);
+        bool ok = scaled->forward_projections(result.data(), input.data(), 33);
+        std::printf("ANE scaling input=%g success=%d first=%g expected=%g\n", value, int(ok), result[0], value * 8.f);
+        if (value == 20000.f || (value == 5000.f && !ok)) {
+            // Some runtimes also reject the large native-scale projection.
+            // The engine must receive an atomic failure so Metal can compute it.
+            if (ok || !std::all_of(result.begin(), result.end(), [](float v) { return v == 123.f; })) return 1;
+        } else {
+            if (!ok) return 1;
+            for (float v : result) if (v != value * 8.f) return 1;
+        }
+    }
+    std::puts("PASS: projection scaling input guard, output-overflow retry and atomic failure");
     return 0;
 }

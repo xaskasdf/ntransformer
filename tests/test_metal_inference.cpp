@@ -8,6 +8,40 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+
+#ifdef NT_ANE
+// Reuse each loaded model across prompts, keeping compilation outside inference
+// and below the runtime's per-process compile limit even for all model layers.
+static std::vector<std::vector<float>> run_layers(const char* path, int layers) {
+    std::string value = std::to_string(layers);
+    setenv("NT_ANE_LAYERS", value.c_str(), 1);
+    auto& device = nt::CUDADevice::instance();
+    if (!device.init()) return {};
+    nt::Transformer model;
+    if (!model.load(path, 132, false) || layers > model.config().n_layers) return {};
+    std::vector<std::vector<float>> results;
+    for (int count : {7, 31, 32, 33, 65, 128}) {
+        std::vector<int> tokens(count);
+        for (int i = 0; i < count; ++i) tokens[i] = 1 + (i * 7) % 100;
+        size_t before = nt::ane::FusedFFN::evaluation_count();
+        float* logits = model.forward(tokens.data(), count, 0);
+        for (int step = 0; step <= 3; ++step) {
+            if (step) {
+                int token = 10 + step;
+                logits = model.forward(&token, 1, count + step - 1);
+            }
+            results.emplace_back(model.config().vocab_size);
+            nt_cuda_memcpy_d2h(results.back().data(), logits, results.back().size() * sizeof(float));
+            if (nt::ane::FusedFFN::evaluation_count() != before + size_t(layers)) {
+                std::puts("FAIL: requested ANE layers did not execute, or decode executed ANE");
+                return {};
+            }
+        }
+    }
+    return results;
+}
+#endif
 
 static std::vector<float> run(const char* path, bool streaming, bool sequential, bool ane,
     const char* prompt = nullptr, int continuation = 0) {
@@ -63,9 +97,28 @@ static bool compare(const char* name, const std::vector<float>& ref, const std::
     std::printf("%s relative L2=%g max abs=%g cosine=%g top1=%zu/%zu\n", name, relative, max_error, cosine, top_ref, top_actual);
     return relative < tolerance && cosine > .999 && top_ref == top_actual;
 }
-int main() {
+int main(int argc, char** argv) {
     const char* path = std::getenv("NT_TEST_MODEL");
     if (!path) { std::puts("SKIP: set NT_TEST_MODEL to a small Llama GGUF"); return 77; }
+#ifdef NT_ANE
+    if (argc == 3 && std::string(argv[1]) == "--ane-layers") {
+        int layers = std::atoi(argv[2]);
+        if (layers < 1 || layers > 32) return 1;
+        auto reference = run_layers(path, 0);
+        auto actual = run_layers(path, layers);
+        if (reference.empty() || actual.size() != reference.size()) return 1;
+        bool passed = true;
+        size_t index = 0;
+        for (int count : {7, 31, 32, 33, 65, 128}) for (int step = 0; step <= 3; ++step) {
+            std::string label = "ANE layers=" + std::to_string(layers) + " tokens=" + std::to_string(count)
+                + " decode=" + std::to_string(step);
+            passed = compare(label.c_str(), reference[index], actual[index], .005) && passed;
+            ++index;
+        }
+        return passed ? 0 : 1;
+    }
+#endif
+    if (argc != 1) return 1;
     auto ref = run(path, false, true, false);
     if (!compare("batched prefill vs sequential", ref, run(path, false, false, false), .003)) return 1;
     // Force disk/staging paths even for a small resident model.
