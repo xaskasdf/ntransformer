@@ -23,6 +23,11 @@ static bool report_memory(const char* phase) {
     std::printf("MEMORY phase=%s footprint_bytes=%llu peak_footprint_bytes=%llu resident_bytes=%llu\n",
         phase, (unsigned long long)info.phys_footprint,
         (unsigned long long)info.ledger_phys_footprint_peak, (unsigned long long)info.resident_size);
+#ifdef NT_ANE
+    auto scratch = nt::ane::FusedFFN::scratch_usage();
+    std::printf("SCRATCH phase=%s input_bytes=%zu output_bytes=%zu result_bytes=%zu programs=%zu\n",
+        phase, scratch.input_bytes, scratch.output_bytes, scratch.result_bytes, scratch.programs);
+#endif
     return true;
 }
 

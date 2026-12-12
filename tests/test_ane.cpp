@@ -148,6 +148,45 @@ int main() {
         for (float value : result) if (value != float(iteration + 1) * 8.f) return 1;
     }
     std::puts("PASS: identical programs survive sibling destruction and recompilation");
+    // Interleave different dimensions/modes, grow then shrink logical sizes,
+    // and ensure a failed program cannot publish another program's staging.
+    auto diagonal = [](int h, int i) {
+        std::vector<float> weights(size_t(h) * i);
+        for (int c = 0; c < i; ++c) weights[size_t(c) * h + c % h] = .5f;
+        return weights;
+    };
+    auto large_weights = diagonal(128, 256), small_weights = diagonal(32, 64);
+    auto large = nt::ane::FusedFFN::create(large_weights.data(), large_weights.data(), nullptr,
+        nt::DType::F32, nt::DType::F32, nt::DType::F32, 128, 256, nt::ane::FusedFFN::Output::Projections);
+    auto small = nt::ane::FusedFFN::create(small_weights.data(), small_weights.data(), nullptr,
+        nt::DType::F32, nt::DType::F32, nt::DType::F32, 32, 64, nt::ane::FusedFFN::Output::Gated);
+    if (!large || !small) return 1;
+    std::vector<float> full_input(35 * hidden, .125f), full_reference(35 * hidden), full_result(full_reference.size());
+    if (!ffn->forward(full_reference.data(), full_input.data(), 35)) return 1;
+    size_t shared_capacity = 0;
+    for (int iteration = 0; iteration < 3; ++iteration) {
+        std::vector<float> large_alias(129 * 512, float(iteration + 1));
+        if (!large->forward_projections(large_alias.data(), large_alias.data(), 129)) return 1;
+        for (float v : large_alias) if (v != float(iteration + 1) * .5f) return 1;
+        auto usage = nt::ane::FusedFFN::scratch_usage();
+        if (usage.programs != 5 || usage.result_bytes < large_alias.size() * sizeof(float)) return 1;
+        if (iteration && usage.result_bytes != shared_capacity) return 1;
+        shared_capacity = usage.result_bytes;
+        std::vector<float> small_alias(7 * 64, 2.f);
+        if (!small->forward(small_alias.data(), small_alias.data(), 7)) return 1;
+        for (float v : small_alias) if (std::fabs(v - 1.f / (1.f + std::exp(-1.f))) > .01f) return 1;
+        std::vector<float> bad(65 * 512, 123.f), bad_input(65 * 128, 1.f);
+        bad_input[64 * 128] = std::numeric_limits<float>::infinity();
+        if (large->forward_projections(bad.data(), bad_input.data(), 65)) return 1;
+        for (float v : bad) if (v != 123.f) return 1;
+        if (!ffn->forward(full_result.data(), full_input.data(), 35) || full_result != full_reference) return 1;
+        for (float v : large_alias) if (v != float(iteration + 1) * .5f) return 1;
+        if (nt::ane::FusedFFN::scratch_usage().result_bytes != shared_capacity) return 1;
+    }
+    large.reset(); small.reset();
+    if (nt::ane::FusedFFN::scratch_usage().programs != 3 ||
+        nt::ane::FusedFFN::scratch_usage().result_bytes != shared_capacity) return 1;
+    std::puts("PASS: shared staging across dimensions/modes, aliasing and late failure");
     auto profile = nt::ane::FusedFFN::profile();
     if (profile.metal_waits != 1 || profile.metal_wait_ms <= 0) return 1;
     if (profile.tile_evaluations < nt::ane::FusedFFN::evaluation_count() ||
@@ -165,5 +204,18 @@ int main() {
     if (nt::ane::FusedFFN::profile().metal_waits || nt::ane::FusedFFN::profile().metal_wait_ms) return 1;
     nt::ane::FusedFFN::set_profiling(false);
     std::puts("PASS: optional profiling, stop and reset");
+    ffn.reset(); pair.reset(); scaled.reset();
+    auto empty = nt::ane::FusedFFN::scratch_usage();
+    if (empty.programs || empty.input_bytes || empty.output_bytes || empty.result_bytes) return 1;
+    // Starting a new lifetime must allocate and release correctly again.
+    scaled = nt::ane::FusedFFN::create(gate.data(), gate.data(), nullptr,
+        nt::DType::F32, nt::DType::F32, nt::DType::F32, hidden, intermediate,
+        nt::ane::FusedFFN::Output::Projections);
+    if (!scaled || !scaled->forward_projections(profile_output.data(), profile_input.data(), 1)) return 1;
+    for (float v : profile_output) if (v != 8.f) return 1;
+    scaled.reset();
+    empty = nt::ane::FusedFFN::scratch_usage();
+    if (empty.programs || empty.input_bytes || empty.output_bytes || empty.result_bytes) return 1;
+    std::puts("PASS: shared staging released after last program and recreated on demand");
     return 0;
 }

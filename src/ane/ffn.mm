@@ -19,6 +19,12 @@ size_t evaluated_tokens = 0;
 size_t compilation_attempts = 0;
 bool profiling = false;
 FusedFFN::Profile profile_data;
+struct Scratch {
+    std::vector<__fp16> input, output;
+    std::vector<float> result;
+};
+Scratch scratch; // One call at a time under runtime_mutex; never exposed to callers.
+size_t live_programs = 0;
 class ProfileScope {
     using Clock = std::chrono::steady_clock;
     double* total_;
@@ -62,9 +68,11 @@ struct FusedFFN::Impl {
     ANEKernelHandle* kernel = nullptr;
     int hidden = 0, outputs = 0;
     Output mode = Output::Full;
-    std::vector<__fp16> input, output;
-    std::vector<float> result; // Reused under runtime_mutex; retains largest prefill capacity.
-    ~Impl() { ane_bridge_free(kernel); }
+    Impl() { ++live_programs; }
+    ~Impl() {
+        ane_bridge_free(kernel);
+        if (--live_programs == 0) scratch = {}; // Release capacity, not just logical sizes.
+    }
 };
 FusedFFN::~FusedFFN() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
@@ -106,6 +114,11 @@ void FusedFFN::set_profiling(bool enabled) {
 FusedFFN::Profile FusedFFN::profile() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     return profile_data;
+}
+FusedFFN::ScratchUsage FusedFFN::scratch_usage() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    return {scratch.input.capacity() * sizeof(__fp16), scratch.output.capacity() * sizeof(__fp16),
+        scratch.result.capacity() * sizeof(float), live_programs};
 }
 void FusedFFN::synchronize_inputs() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
@@ -179,8 +192,6 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
                 names, data, sizes, fuse_down ? 3 : 2, 1, &io_bytes, 1, &output_bytes);
         }
         if (!impl.kernel) { result->impl_.reset(); return {}; }
-        impl.input.resize(size_t(hidden) * spatial);
-        impl.output.resize(size_t(impl.outputs) * spatial);
         return result;
     }
 }
@@ -207,10 +218,16 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
             return false;
     }
     // Stage the whole result: callers may alias input/output; failures must not partially overwrite input.
-    // Keep one reusable allocation and unpack directly to the caller's required layout.
+    // Reuse process-wide staging across programs; published outputs never refer to it.
+    auto& staging = scratch;
+    {
+        ProfileScope input_time(profile_data.input_ms);
+        staging.input.resize(size_t(p.hidden) * spatial);
+    }
     {
         ProfileScope output_time(profile_data.output_ms);
-        p.result.resize(size_t(tokens) * p.outputs);
+        staging.output.resize(size_t(p.outputs) * spatial);
+        staging.result.resize(size_t(tokens) * p.outputs);
     }
     for (int start = 0; start < tokens; start += spatial) {
         int n = std::min(spatial, tokens - start);
@@ -229,13 +246,13 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
         for (;;) {
             {
                 ProfileScope input_time(profile_data.input_ms);
-                std::fill(p.input.begin(), p.input.end(), __fp16(0));
+                std::fill(staging.input.begin(), staging.input.end(), __fp16(0));
                 for (int c = 0; c < p.hidden; ++c) for (int t = 0; t < n; ++t)
-                    p.input[size_t(c) * spatial + t] = tile[size_t(t) * p.hidden + c] * scale;
+                    staging.input[size_t(c) * spatial + t] = tile[size_t(t) * p.hidden + c] * scale;
             }
             {
                 ProfileScope write_time(profile_data.write_ms);
-                if (!ane_bridge_write_input(p.kernel, 0, p.input.data(), p.input.size() * sizeof(__fp16))) return false;
+                if (!ane_bridge_write_input(p.kernel, 0, staging.input.data(), staging.input.size() * sizeof(__fp16))) return false;
             }
             {
                 ProfileScope evaluate_time(profile_data.evaluate_ms);
@@ -244,13 +261,13 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
             }
             {
                 ProfileScope read_time(profile_data.read_ms);
-                if (!ane_bridge_read_output(p.kernel, 0, p.output.data(), p.output.size() * sizeof(__fp16))) return false;
+                if (!ane_bridge_read_output(p.kernel, 0, staging.output.data(), staging.output.size() * sizeof(__fp16))) return false;
             }
             bool finite = true;
             {
                 ProfileScope output_time(profile_data.output_ms);
                 for (int c = 0; c < p.outputs; ++c) for (int t = 0; t < n; ++t)
-                    finite = std::isfinite(float(p.output[size_t(c) * spatial + t])) && finite;
+                    finite = std::isfinite(float(staging.output[size_t(c) * spatial + t])) && finite;
             }
             if (finite) break;
             // Input may fit FP16 while its projection does not. Retry once at
@@ -269,9 +286,9 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
                 size_t end = std::min(channel + 32, stride);
                 for (int tile_token = 0; tile_token < n; tile_token += 4) {
                     for (int t = tile_token; t < std::min(tile_token + 4, n); ++t) {
-                        float* row = p.result.data() + (size_t(plane) * tokens + start + t) * stride;
+                        float* row = staging.result.data() + (size_t(plane) * tokens + start + t) * stride;
                         for (size_t c = channel; c < end; ++c)
-                            row[c] = float(p.output[(size_t(plane) * stride + c) * spatial + t]) * inverse_scale;
+                            row[c] = float(staging.output[(size_t(plane) * stride + c) * spatial + t]) * inverse_scale;
                     }
                 }
             }
@@ -280,11 +297,11 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
     {
         ProfileScope output_time(profile_data.output_ms);
         if (up) {
-            auto middle = p.result.begin() + p.result.size() / 2;
-            std::copy(p.result.begin(), middle, output);
-            std::copy(middle, p.result.end(), up);
+            auto middle = staging.result.begin() + staging.result.size() / 2;
+            std::copy(staging.result.begin(), middle, output);
+            std::copy(middle, staging.result.end(), up);
         } else {
-            std::copy(p.result.begin(), p.result.end(), output);
+            std::copy(staging.result.begin(), staging.result.end(), output);
         }
     }
     ++evaluations;

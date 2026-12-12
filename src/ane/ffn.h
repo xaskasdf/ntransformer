@@ -38,6 +38,11 @@ public:
     // Compilation includes weights and bridge_compile; these fields must not be added together.
     static void set_profiling(bool enabled);
     static Profile profile();
+    struct ScratchUsage {
+        size_t input_bytes, output_bytes, result_bytes, programs;
+    };
+    // Allocated CPU staging capacity shared under runtime_mutex, not IOSurface memory.
+    static ScratchUsage scratch_usage();
     // Complete preceding Metal work before CPU/ANE access; optionally profile the wait.
     static void synchronize_inputs();
     FusedFFN(const FusedFFN&) = delete;

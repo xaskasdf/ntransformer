@@ -168,7 +168,7 @@ con top-1 idéntico. La suite final en el M3 pasa **4/4** tests (Debug, Q8_0).
 
 La salida `forward_projections` entrega gate/up en dos matrices contiguas,
 directamente en el formato del workspace Metal. Se elimina el vector intermedio
-de la FFN y su copia/reordenamiento. El runtime conserva un único staging FP32
+de la FFN y su copia/reordenamiento. En `27d4325`, el runtime conservaba un staging FP32
 reutilizable por programa ANE, protegido por el mismo mutex que la evaluación.
 Su capacidad crece hasta el mayor prefill observado: aproximadamente
 `tokens * 2 * intermediate * sizeof(float)` por capa habilitada, retenidos hasta
@@ -621,7 +621,7 @@ la preparación. Los controles a 128 tokens **sin ambos diagnósticos** dieron
 802,835 ms con Metal y 646,650 ms con 16 capas ANE; las diferencias entre corridas
 no aíslan por sí solas el coste del perfilador.
 
-El staging FP32 actual retiene `tokens * 2 * intermediate * sizeof(float)` por
+El staging FP32 de `5ce75dd` retiene `tokens * 2 * intermediate * sizeof(float)` por
 programa. Para estas 16 capas, con `intermediate=8192`, suma 128 MiB a 128 tokens
 y 512 MiB a 512. Esto motiva evaluar un staging compartido, conservando alias y
 publicación atómica. No atribuye toda la huella medida a esos buffers.
@@ -637,3 +637,56 @@ salidas finitas, pero no amplían por sí solas la matriz numérica validada has
 128 tokens ni prueban calidad de generación en contextos más largos.
 
 [Datos por fase, controles y smoke Metal sin ANE](benchmarks/apple-m3-2026-12-12/synchronization-memory.json).
+
+### Staging compartido entre programas (2026-12-12)
+
+El runtime ahora comparte tres buffers CPU entre los programas de `FusedFFN`: entrada
+FP16, salida FP16 y resultado completo FP32. El mutex existente serializa toda la
+evaluación y la publicación, por lo que no hay dos llamadas usando el staging a
+la vez. Cada programa conserva sus IOSurfaces, solicitud y pesos propios.
+
+El resultado todavía se publica solo tras validar todos los tiles; se mantienen
+alias input/output y destinos gate/up separados. Ningún puntero al staging se
+entrega al llamador. La capacidad crece hasta el mayor trabajo observado y se
+reutiliza al alternar dimensiones y modos. Se libera al destruir el último programa,
+incluido el caso de una compilación fallida sin otros programas activos. Si queda
+un programa pequeño tras liberar uno grande, la capacidad máxima se conserva
+hasta el final de esa vida compartida; se evita reasignar en cada cambio de capa.
+
+`FusedFFN::scratch_usage()` informa capacidades CPU asignadas y programas vivos.
+`benchmark_apple --memory` las registra como filas `SCRATCH` junto a las medidas
+del kernel. No incluyen IOSurfaces ni memoria del compilador/driver. Las capacidades
+quedan en cero después de destruir el modelo, aunque el proceso pueda conservar
+memoria en otros allocators o cachés.
+
+Comparación con `5ce75dd`, mismo M3/Q8_0, Release, 16 capas, `--profile --memory`,
+nueve muestras tras dos calentamientos. La huella estable es la del proceso;
+la capacidad compartida es la suma medida de los tres buffers CPU:
+
+| Tokens | Huella anterior (MiB) | Huella compartida (MiB) | Reducción observada (MiB) | Capacidad compartida (MiB) |
+|---:|---:|---:|---:|---:|
+| 32 | 1544,5 | 1497,3 | 47,2 | 3,125 |
+| 128 | 1651,9 | 1514,6 | 137,3 | 9,125 |
+| 512 | 2049,3 | 1583,6 | 465,7 | 33,125 |
+
+La reducción lógica esperada para 16 copias frente a una es 46,875/136,875/496,875
+MiB, respectivamente. La huella total no tiene por qué bajar exactamente esa
+cantidad: incluye otras asignaciones y su contabilización por el sistema.
+Los controles sin diagnósticos a 128 tokens dieron 646,650 ms antes y 651,063 ms
+después con ANE; Metal dio 802,835 y 802,719 ms. El cambio inferior al 1% no
+demuestra una mejora de velocidad; el resultado comprobado es el ahorro de memoria.
+
+El test ANE alterna programas Full, Gated y Projections con distintas dimensiones,
+entradas cambiantes, tamaños crecientes/decrecientes, alias y un fallo en el tercer
+tile. Comprueba que un programa no sobrescriba resultados publicados por otro,
+que no se multiplique la capacidad por programa y que la última destrucción
+libere todo el staging. Luego crea y ejecuta un programa nuevo para validar otra
+vida completa. Las pruebas del modelo conservan sus criterios numéricos.
+
+Las mediciones de 512 tokens siguen siendo de memoria/rendimiento y salidas
+finitas; no amplían por sí solas la validación de calidad a contextos mayores.
+
+[Comparación completa y capacidades por fase](benchmarks/apple-m3-2026-12-12/shared-staging.json).
+
+Validación en M3: **15/15 Debug y 15/15 Release**, Q8_0/Q4_K_M definidos y sin
+omitir tests. No se cambiaron los umbrales numéricos.
