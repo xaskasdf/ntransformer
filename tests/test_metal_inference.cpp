@@ -5,21 +5,27 @@
 #include "ane/vendor/ane_bridge.h"
 #endif
 #include <vector>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 #ifdef NT_ANE
-static std::vector<int> layer_token_counts(bool automatic) {
+enum class PromptKind { Synthetic, Natural, AsciiRegression };
+static std::vector<int> layer_token_counts(bool automatic, bool long_context = false, bool regression = false) {
+    if (regression) return {255};
+    if (long_context) return {255, 256, 257, 511, 512};
     return automatic ? std::vector<int>{7, 24, 28, 31, 32, 23, 24, 27, 28, 31, 33, 55, 56, 63, 65, 128}
                      : std::vector<int>{7, 31, 32, 33, 65, 128};
 }
 // Expected routing independently specifies cold requests, warmed requests and tails.
 static constexpr int automatic_tokens[] = {0, 0, 0, 0, 32, 0, 0, 0, 28, 31, 32, 32, 56, 63, 64, 128};
+static constexpr int long_tokens[] = {255, 256, 256, 511, 512};
 // Reuse each loaded model across prompts and verify one-shot lazy compilation.
 static std::vector<std::vector<float>> run_layers(const char* path, int layers, bool partial = true,
-    bool unsupported = false, bool automatic = false) {
+    bool unsupported = false, bool automatic = false, bool long_context = false, PromptKind kind = PromptKind::Synthetic) {
     std::string value = std::to_string(layers);
     setenv("NT_ANE_LAYERS", value.c_str(), 1);
     setenv("NT_ANE_PARTIAL_TILES", automatic ? "auto" : partial ? "1" : "0", 1);
@@ -28,17 +34,45 @@ static std::vector<std::vector<float>> run_layers(const char* path, int layers, 
     nt::Transformer model;
     size_t attempts_before = nt::ane::FusedFFN::compilation_attempt_count();
     int compiled_before = ane_bridge_get_compile_count();
-    if (!model.load(path, 132, false) || layers > model.config().n_layers) return {};
+    const auto counts = layer_token_counts(automatic, long_context, kind == PromptKind::AsciiRegression);
+    const int* expected_routing = long_context ? long_tokens : automatic_tokens;
+    if (!model.load(path, (long_context ? 512 : *std::max_element(counts.begin(), counts.end())) + 4, false) || layers > model.config().n_layers) return {};
     if (nt::ane::FusedFFN::compilation_attempt_count() != attempts_before) {
         std::puts("FAIL: model load attempted ANE compilation"); return {};
+    }
+    std::vector<int> natural_ids;
+    if (kind != PromptKind::Synthetic) {
+        nt::Tokenizer tokenizer;
+        tokenizer.init(model.vocab(), model.config().bos_token_id, model.config().eos_token_id);
+        std::string paragraph =
+            "A researcher records the temperature every morning and compares the results with the previous week. "
+            "Explain which observations support a conclusion and which require another measurement.\n"
+            "Pregunta: ¿Cómo distinguirías una tendencia de una variación aleatoria? "
+            "Describe un ejemplo sencillo, indica sus límites y conserva las unidades de medida.\n"
+            "Review this Python function and explain what happens for an empty list:\n"
+            "def average(values):\n    if not values:\n        return None\n    return sum(values) / len(values)\n";
+        if (kind == PromptKind::AsciiRegression) {
+            // Preserve the input that exposed an L2 failure during initial fixture transfer.
+            // Replace each non-ASCII code point once, not each UTF-8 byte.
+            std::string ascii;
+            for (unsigned char c : paragraph) {
+                if (c < 128) ascii += char(c);
+                else if ((c & 0xc0) != 0x80) ascii += '?';
+            }
+            paragraph = std::move(ascii);
+        }
+        std::string corpus;
+        for (int i = 0; i < 8; ++i) corpus += paragraph + "Record " + std::to_string(i) + ".\n";
+        natural_ids = tokenizer.encode(corpus);
+        if (natural_ids.size() < size_t(*std::max_element(counts.begin(), counts.end()))) return {};
     }
     std::vector<std::vector<float>> results;
     bool eligible_seen = false;
     size_t case_index = 0;
-    for (int count : layer_token_counts(automatic)) {
-        int selected = automatic ? automatic_tokens[case_index++] : partial ? count : count / 32 * 32;
+    for (int count : counts) {
+        int selected = automatic ? expected_routing[case_index++] : partial ? count : count / 32 * 32;
         std::vector<int> tokens(count);
-        for (int i = 0; i < count; ++i) tokens[i] = 1 + (i * 7) % 100;
+        for (int i = 0; i < count; ++i) tokens[i] = kind != PromptKind::Synthetic ? natural_ids[i] : 1 + (i * 7) % 100;
         size_t before = nt::ane::FusedFFN::evaluation_count();
         size_t tokens_before = nt::ane::FusedFFN::evaluated_token_count();
         float* logits = model.forward(tokens.data(), count, 0);
@@ -127,7 +161,9 @@ static bool compare(const char* name, const std::vector<float>& ref, const std::
 }
 int main(int argc, char** argv) {
     bool fallback = argc == 3 && std::string(argv[1]) == "--ane-fallback";
-    bool automatic = argc == 3 && std::string(argv[1]) == "--ane-auto";
+    bool regression = argc == 3 && std::string(argv[1]) == "--ane-regression";
+    bool long_context = regression || (argc == 3 && std::string(argv[1]) == "--ane-long");
+    bool automatic = long_context || (argc == 3 && std::string(argv[1]) == "--ane-auto");
     const char* path = std::getenv(fallback ? "NT_TEST_Q4_MODEL" : "NT_TEST_MODEL");
     if (!path) { std::puts("SKIP: set NT_TEST_MODEL (Q8) or NT_TEST_Q4_MODEL (fallback test)"); return 77; }
 #ifdef NT_ANE
@@ -135,21 +171,25 @@ int main(int argc, char** argv) {
         bool policy = automatic || fallback || std::string(argv[1]) == "--ane-policy";
         int layers = std::atoi(argv[2]);
         if (layers < 1 || layers > 32) return 1;
-        auto reference = run_layers(path, 0, true, false, automatic);
-        auto actual = run_layers(path, layers, !policy, fallback, automatic);
-        if (reference.empty() || actual.size() != reference.size()) return 1;
         bool passed = true;
-        size_t index = 0;
-        for (int count : layer_token_counts(automatic)) for (int step = 0; step <= 3; ++step) {
-            std::string label = "ANE layers=" + std::to_string(layers) + " tokens=" + std::to_string(count)
-                + " decode=" + std::to_string(step);
-            passed = compare(label.c_str(), reference[index], actual[index], .005) && passed;
-            bool bypass = fallback || (automatic ? automatic_tokens[index / 4] == 0 : policy && count < 32);
-            if (bypass && reference[index] != actual[index]) {
-                std::puts("FAIL: Metal bypass/fallback must match Metal exactly");
-                passed = false;
+        for (int fixture = 0; fixture < (long_context && !regression ? 2 : 1); ++fixture) {
+            PromptKind kind = regression ? PromptKind::AsciiRegression : fixture ? PromptKind::Natural : PromptKind::Synthetic;
+            auto reference = run_layers(path, 0, true, false, automatic, long_context, kind);
+            auto actual = run_layers(path, layers, !policy, fallback, automatic, long_context, kind);
+            if (reference.empty() || actual.size() != reference.size()) return 1;
+            size_t index = 0;
+            for (int count : layer_token_counts(automatic, long_context, regression)) for (int step = 0; step <= 3; ++step) {
+                std::string label = "ANE layers=" + std::to_string(layers) + " tokens=" + std::to_string(count)
+                    + " decode=" + std::to_string(step);
+                if (long_context) label += regression ? " fixture=ascii-regression" : fixture ? " fixture=natural" : " fixture=synthetic";
+                passed = compare(label.c_str(), reference[index], actual[index], .005) && passed;
+                bool bypass = fallback || (automatic ? (long_context ? long_tokens : automatic_tokens)[index / 4] == 0 : policy && count < 32);
+                if (bypass && reference[index] != actual[index]) {
+                    std::puts("FAIL: Metal bypass/fallback must match Metal exactly");
+                    passed = false;
+                }
+                ++index;
             }
-            ++index;
         }
         return passed ? 0 : 1;
     }

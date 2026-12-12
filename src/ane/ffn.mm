@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <string>
 
 namespace nt::ane {
 namespace {
@@ -66,7 +67,7 @@ NSString* conv(NSString* output, NSString* input, NSString* weight, int out, int
 }
 struct FusedFFN::Impl {
     ANEKernelHandle* kernel = nullptr;
-    int hidden = 0, outputs = 0;
+    int hidden = 0, outputs = 0, output_parts = 1;
     Output mode = Output::Full;
     Impl() { ++live_programs; }
     ~Impl() {
@@ -140,17 +141,35 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
         const size_t count = size_t(hidden) * intermediate;
         const void* sources[] = {gate, up, down};
         const DType types[] = {gt, ut, dt};
-        std::vector<uint8_t> blobs[3];
+        // Preserve partial dot products until their FP32 sum on the host.
+        // A single FP16 output rounding can amplify into visible logit error.
+        const int parts = output == Output::Projections && hidden % 64 == 0 ? 2 : 1;
+        const int width = hidden / parts; // Each part remains aligned to 32 channels.
+        std::vector<std::vector<uint8_t>> blobs;
+        std::vector<std::string> paths;
         for (int i = 0; i < (fuse_down ? 3 : 2); ++i) {
             ProfileScope weight_time(profile_data.weights_ms);
             auto values = unpack(sources[i], types[i], count);
             if (values.empty()) return {};
-            size_t bytes = 0;
-            uint8_t* blob = ane_bridge_build_weight_blob(values.data(), i == 2 ? hidden : intermediate,
-                i == 2 ? intermediate : hidden, &bytes);
-            if (!blob) return {};
-            blobs[i].assign(blob, blob + bytes);
-            ane_bridge_free_blob(blob);
+            for (int part = 0; part < parts; ++part) {
+                std::vector<float> sliced;
+                const float* weights = values.data();
+                if (parts > 1) {
+                    sliced.resize(size_t(width) * intermediate);
+                    for (int row = 0; row < intermediate; ++row)
+                        std::copy_n(values.data() + size_t(row) * hidden + part * width,
+                            width, sliced.data() + size_t(row) * width);
+                    weights = sliced.data();
+                }
+                size_t bytes = 0;
+                uint8_t* blob = ane_bridge_build_weight_blob(weights, i == 2 ? hidden : intermediate,
+                    i == 2 ? intermediate : width, &bytes);
+                if (!blob) return {};
+                blobs.emplace_back(blob, blob + bytes);
+                ane_bridge_free_blob(blob);
+                paths.push_back(std::string("@model_path/weights/") + (i == 0 ? "wg" : i == 1 ? "wu" : "wd")
+                    + std::to_string(part) + ".bin");
+            }
         }
         NSMutableString* mil = [NSMutableString stringWithFormat:
             @"program(1.3)\n[buildInfo = dict<string, string>({{\"coremlc-component-MIL\", \"3510.2.1\"}, {\"coremlc-version\", \"3505.4.1\"}, {\"coremltools-component-milinternal\", \"\"}, {\"coremltools-version\", \"9.0\"}})]\n{\nfunc main<ios18>(tensor<fp16, [1,%d,1,%d]> x) {\n"
@@ -159,37 +178,61 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
             "tensor<int32,[2]> d = const()[name=string(\"d\"), val=tensor<int32,[2]>([1,1])];\n"
             "tensor<int32,[4]> p = const()[name=string(\"p\"), val=tensor<int32,[4]>([0,0,0,0])];\n"
             "int32 g = const()[name=string(\"g\"), val=int32(1)];\n", hidden, spatial];
-        [mil appendString:conv(@"gate", @"x", @"wg", intermediate, hidden)];
-        [mil appendString:conv(@"up", @"x", @"wu", intermediate, hidden)];
         if (output == Output::Projections) {
+            NSMutableArray<NSString*>* partials = [NSMutableArray array];
+            for (int part = 0; part < parts; ++part) {
+                NSString* input = @"x";
+                if (parts > 1) {
+                    input = [NSString stringWithFormat:@"x%d", part];
+                    [mil appendFormat:@"tensor<int32,[4]> b%d = const()[name=string(\"b%d\"),val=tensor<int32,[4]>([0,%d,0,0])];\n"
+                        "tensor<int32,[4]> z%d = const()[name=string(\"z%d\"),val=tensor<int32,[4]>([1,%d,1,%d])];\n"
+                        "tensor<fp16,[1,%d,1,%d]> x%d = slice_by_size(x=x,begin=b%d,size=z%d)[name=string(\"x%d\")];\n",
+                        part,part,part*width,part,part,width,spatial,width,spatial,part,part,part,part];
+                }
+                for (int projection = 0; projection < 2; ++projection) {
+                    NSString* name = [NSString stringWithFormat:@"%@%d", projection ? @"up" : @"gate", part];
+                    NSString* weight = [NSString stringWithFormat:@"%@%d", projection ? @"wu" : @"wg", part];
+                    [mil appendString:conv(name, input, weight, intermediate, width)];
+                    [partials addObject:name];
+                }
+            }
             [mil appendString:@"int32 axis = const()[name=string(\"axis\"),val=int32(1)];\n"
                 "bool interleave = const()[name=string(\"interleave\"),val=bool(false)];\n"];
-            [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> pair = concat(values=(gate,up),axis=axis,interleave=interleave)[name=string(\"pair\")];\n",2*intermediate,spatial];
+            [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> pair = concat(values=(%@),axis=axis,interleave=interleave)[name=string(\"pair\")];\n",
+                parts*2*intermediate,spatial,[partials componentsJoinedByString:@","]];
             [mil appendString:@"} -> (pair);\n}\n"];
         } else {
+            [mil appendString:conv(@"gate", @"x", @"wg0", intermediate, hidden)];
+            [mil appendString:conv(@"up", @"x", @"wu0", intermediate, hidden)];
             [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> sig = sigmoid(x=gate)[name=string(\"sig\")];\n",intermediate,spatial];
             [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> silu = mul(x=gate,y=sig)[name=string(\"silu\")];\n",intermediate,spatial];
             [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> act = mul(x=silu,y=up)[name=string(\"act\")];\n",intermediate,spatial];
             if (fuse_down) {
-                [mil appendString:conv(@"out", @"act", @"wd", hidden, intermediate)];
+                [mil appendString:conv(@"out", @"act", @"wd0", hidden, intermediate)];
                 [mil appendString:@"} -> (out);\n}\n"];
             } else [mil appendString:@"} -> (act);\n}\n"];
         }
-        const char* names[] = {"@model_path/weights/wg.bin", "@model_path/weights/wu.bin", "@model_path/weights/wd.bin"};
-        const uint8_t* data[] = {blobs[0].data(), blobs[1].data(), blobs[2].data()};
-        size_t sizes[] = {blobs[0].size(), blobs[1].size(), blobs[2].size()};
+        std::vector<const char*> names;
+        std::vector<const uint8_t*> data;
+        std::vector<size_t> sizes;
+        for (size_t i = 0; i < blobs.size(); ++i) {
+            names.push_back(paths[i].c_str());
+            data.push_back(blobs[i].data());
+            sizes.push_back(blobs[i].size());
+        }
         size_t io_bytes = size_t(hidden) * spatial * sizeof(__fp16);
         auto result = std::shared_ptr<FusedFFN>(new FusedFFN);
         result->impl_ = std::make_unique<Impl>();
         auto& impl = *result->impl_;
         impl.hidden = hidden;
         impl.mode = output;
+        impl.output_parts = parts;
         impl.outputs = fuse_down ? hidden : intermediate * (output == Output::Projections ? 2 : 1);
-        size_t output_bytes = size_t(impl.outputs) * spatial * sizeof(__fp16);
+        size_t output_bytes = size_t(impl.outputs) * parts * spatial * sizeof(__fp16);
         {
             ProfileScope bridge_time(profile_data.bridge_compile_ms);
             impl.kernel = ane_bridge_compile_multi_weights(mil.UTF8String, [mil lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
-                names, data, sizes, fuse_down ? 3 : 2, 1, &io_bytes, 1, &output_bytes);
+                names.data(), data.data(), sizes.data(), int(names.size()), 1, &io_bytes, 1, &output_bytes);
         }
         if (!impl.kernel) { result->impl_.reset(); return {}; }
         return result;
@@ -226,7 +269,7 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
     }
     {
         ProfileScope output_time(profile_data.output_ms);
-        staging.output.resize(size_t(p.outputs) * spatial);
+        staging.output.resize(size_t(p.outputs) * p.output_parts * spatial);
         staging.result.resize(size_t(tokens) * p.outputs);
     }
     for (int start = 0; start < tokens; start += spatial) {
@@ -266,7 +309,7 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
             bool finite = true;
             {
                 ProfileScope output_time(profile_data.output_ms);
-                for (int c = 0; c < p.outputs; ++c) for (int t = 0; t < n; ++t)
+                for (int c = 0; c < p.outputs * p.output_parts; ++c) for (int t = 0; t < n; ++t)
                     finite = std::isfinite(float(staging.output[size_t(c) * spatial + t])) && finite;
             }
             if (finite) break;
@@ -287,8 +330,12 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
                 for (int tile_token = 0; tile_token < n; tile_token += 4) {
                     for (int t = tile_token; t < std::min(tile_token + 4, n); ++t) {
                         float* row = staging.result.data() + (size_t(plane) * tokens + start + t) * stride;
-                        for (size_t c = channel; c < end; ++c)
-                            row[c] = float(staging.output[(size_t(plane) * stride + c) * spatial + t]) * inverse_scale;
+                        for (size_t c = channel; c < end; ++c) {
+                            float sum = 0.f;
+                            for (int part = 0; part < p.output_parts; ++part)
+                                sum += float(staging.output[(size_t(part) * p.outputs + size_t(plane) * stride + c) * spatial + t]);
+                            row[c] = sum * inverse_scale;
+                        }
                     }
                 }
             }

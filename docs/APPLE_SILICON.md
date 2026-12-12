@@ -59,6 +59,9 @@ Metal. Los formatos de kernels no soportados fallan explícitamente.
 ## Alcance ANE
 
 `src/ane/ffn.mm` ejecuta gate y up en un programa MIL y concatena sus salidas.
+Cuando `hidden` es múltiplo de 64, calcula dos sumas parciales por proyección
+y las suma en FP32 en el host, evitando redondear la proyección completa a FP16.
+Los múltiplos impares de 32 conservan una sola parte para mantener la alineación.
 La inferencia calcula SiLU, el producto y down en Metal FP32. Los modos Gated y
 Full quedan disponibles para experimentos, pero no son la ruta del modelo.
 Compila una vez por capa residente, en el primer prefill elegible, y reutiliza el
@@ -690,3 +693,94 @@ finitas; no amplían por sí solas la validación de calidad a contextos mayores
 
 Validación en M3: **15/15 Debug y 15/15 Release**, Q8_0/Q4_K_M definidos y sin
 omitir tests. No se cambiaron los umbrales numéricos.
+
+### Precisión de salida y contexto de 512 tokens (2026-12-12)
+
+La ampliación a texto natural encontró un caso de 255 tokens que superaba el
+límite relativo L2 de 0,005: **0,0103982** con una capa ANE y **0,00958732** con
+16. Conservaba coseno > 0,999 y top-1, pero eso no basta para aprobar. El corpus
+incluye texto inglés, español y código Python. La transferencia inicial había
+sustituido acentos por `?`; esa entrada válida se conserva como regresión ASCII,
+además del corpus UTF-8 correcto. No se eliminó el caso ni se cambió el umbral.
+
+Para aislar la causa se sustituyeron únicamente las proyecciones de la primera
+capa por SGEMM FP32 de Accelerate, con los mismos pesos Q8_0 descomprimidos y
+entradas. Se mantuvo el resto del modelo en Metal. Estos son los errores de
+logits del prefill de esa regresión, relativos al modelo Metal:
+
+| Variante diagnóstica de gate/up | L2 relativo |
+| --- | ---: |
+| Entrada y pesos FP32 | 0,000292271 |
+| Solo entrada redondeada a FP16 | 0,00292685 |
+| Solo pesos redondeados a FP16 | 0,000366230 |
+| Entrada y pesos redondeados a FP16 | 0,00205527 |
+| Además, salida completa redondeada a FP16 | 0,0108295 |
+| Dos reducciones parciales FP16, sumadas en FP32 | 0,000537282 |
+
+Esto reproduce la regresión mediante redondeo de salida; no caracteriza todos
+los detalles internos del ANE. Cambiar solamente la escala de entrada a
+1/4/8/16/32/64/128/256 no resolvió el caso. Dividir en más partes tampoco garantiza
+mejor precisión: la simulación con ocho partes dio 0,0105652 en este prompt.
+
+La implementación divide la dimensión de reducción en dos cuando `hidden` es
+divisible por 64. Cada mitad sigue alineada a 32 canales. Un solo programa MIL
+obtiene cuatro proyecciones parciales, concatena sus salidas FP16 y realiza una
+sola evaluación por tile; el host suma cada pareja en FP32 antes de SiLU/down.
+No duplica los pesos ni el número total de multiplicaciones. Sí duplica el buffer
+de salida ANE y su transferencia; el resultado completo FP32 conserva su tamaño.
+Full/Gated y los múltiplos impares de 32 permanecen sin dividir.
+
+El prototipo ejecutado en ANE bajó el L2 del caso de una capa a **0,000872092**.
+Las pruebas comprueban también que `1 + 2^-12` sobreviva a la suma de parciales,
+alineación impar, ambos layouts de salida, alias y fallos tardíos. Las nuevas
+pruebas del modelo usan 255/256/257/511/512 tokens, texto sintético y UTF-8,
+una y 16 capas, y tres pasos de decode con tokens fijos por caso. La variante
+ASCII de 255 tokens se ejecuta por separado. Son **88 comparaciones adicionales**;
+no equivalen a una evaluación de perplejidad ni a calidad general de generación.
+
+```bash
+NT_TEST_MODEL=/path/llama-3.2-1b-q8_0.gguf \
+  ctest --test-dir build/apple-release -R 'test_ane_(long|regression)' -V
+```
+
+En Release, las 88 comparaciones pasan con L2 máximo **0,00406064**, coseno
+mínimo **0,999992** y top-1 idéntico. La regresión de 16 capas queda en
+**0,00179076**. Algunas diferencias individuales aumentan respecto del programa
+sin dividir; esta validación no promete una reducción monótona del error.
+
+[Diagnóstico, barrido de escalas y resultados por caso](benchmarks/apple-m3-2026-12-12/partial-projection-precision.json).
+
+El cambio prioriza precisión y tiene un coste medible. En Release, 16 capas,
+dos calentamientos y nueve muestras sincronizadas por proceso, con programa
+previamente compilado mediante `--prime-ane` y memoria medida fuera del temporizador:
+
+| Tokens | ANE anterior (ms) | ANE con parciales (ms) | Metal (ms) |
+| --- | ---: | ---: | ---: |
+| 28 | 159,571 | 165,824 | 173,691 |
+| 32 | 164,000 | 175,026 | 197,695 |
+| 56 | 297,076 | 308,641 | 345,169 |
+| 128 | 645,186 | 666,041 | 803,203 |
+| 512 | 2941,550 | 3058,301 | 3508,890 |
+
+Son medianas de prefill caliente: excluyen carga y compilación, que el benchmark
+reporta aparte. Los 28 tokens solo usan ANE porque el programa ya está compilado;
+una solicitud corta aislada conserva Metal. La corrección cuesta aproximadamente
+3–7% frente al programa anterior en estos casos y conserva ventaja frente a Metal.
+No se presenta como una optimización de velocidad.
+
+La huella estable del proceso aumenta unos 32–33 MiB con 16 capas en esta
+medición: a 128 tokens, 1517,6 → 1549,7 MiB. La capacidad de salida CPU compartida
+crece de 1 a 2 MiB; el resto de la diferencia incluye los recursos del programa
+y runtime y no se atribuye únicamente a ese vector. Las capacidades CPU vuelven
+a cero al destruir el último programa. El staging completo FP32 sigue compartido
+entre capas, por lo que no reaparece su multiplicación por 16.
+
+Las ejecuciones fueron secuenciales —corrección, versión anterior y Metal—;
+no se elimina la variación térmica o por orden. Los números verifican el coste
+en este M3/Q8_0 y no constituyen una calibración universal de la política.
+[Latencias, memoria y capacidades por fase](benchmarks/apple-m3-2026-12-12/partial-projection-cost.json).
+
+Validación física de esta revisión: **19/19 Debug** (336,19 s), **19/19 Release**
+(198,85 s), con Q8_0 y fallback Q4_K_M; **3/3 Metal sin ANE** con Q8_0 (2,24 s).
+Ningún test omitido. Los hooks de diagnóstico y variantes de escala quedaron
+fuera del código de producción.

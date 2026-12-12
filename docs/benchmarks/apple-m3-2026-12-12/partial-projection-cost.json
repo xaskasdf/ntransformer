@@ -1,0 +1,1513 @@
+{
+  "date": "2026-12-12",
+  "hardware": "Apple M3, 16 GiB",
+  "os": "macOS 26.6",
+  "compiler": "AppleClang 21",
+  "model": "Llama 3.2 1B Instruct Q8_0",
+  "before_commit": "6f977c6",
+  "methodology": [
+    "Release, fresh process per size/backend; fixed token IDs, synchronized complete prefill, two warmups and nine measured samples. Runs were sequential without concurrent model tests or compilation.",
+    "Both ANE versions use --prime-ane --memory, 16 requested layers and automatic policy. Metal uses --memory and zero ANE layers. Memory queries occur outside timers; no phase profiling.",
+    "Run order: corrected ANE, baseline ANE, Metal. Thermal/order variation is not eliminated. Medians exclude load and compilation; both reported separately.",
+    "The 28-token ANE case requires a previously compiled program; an isolated cold request stays Metal.",
+    "Physical process footprint, resident size and shared CPU capacities measure different things. Driver-service memory is not fully captured.",
+    "This is a precision fix with a measured latency cost, not a speed optimization. Larger contexts and other models/SoCs need further validation."
+  ],
+  "comparisons": [
+    {
+      "tokens": 28,
+      "before": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3998128,
+            "peak_footprint_bytes": 3998128,
+            "resident_bytes": 12697600
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1331628360,
+            "peak_footprint_bytes": 1331628360,
+            "resident_bytes": 2660401152
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1569770016,
+            "peak_footprint_bytes": 1635224120,
+            "resident_bytes": 2857467904
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1569999392,
+            "peak_footprint_bytes": 1635224120,
+            "resident_bytes": 2857697280
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1569966624,
+            "peak_footprint_bytes": 1635224120,
+            "resident_bytes": 2857664512
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 377406352,
+            "peak_footprint_bytes": 1635224120,
+            "resident_bytes": 345833472
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 28,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 202.372,
+          "min_ms": 153.235,
+          "median_ms": 159.571,
+          "p90_ms": 159.913,
+          "ane_evaluations": 176,
+          "ane_tokens": 28,
+          "partial_tiles": 0,
+          "first_prefill_ms": 158.559,
+          "second_prefill_ms": 160.381,
+          "cold_total_ms": 3481.147,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 3120.216
+        }
+      },
+      "after": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3899824,
+            "peak_footprint_bytes": 3899824,
+            "resident_bytes": 12632064
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1331480904,
+            "peak_footprint_bytes": 1331480904,
+            "resident_bytes": 2660270080
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1604586040,
+            "peak_footprint_bytes": 1669024336,
+            "resident_bytes": 2892283904
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1604815416,
+            "peak_footprint_bytes": 1669024336,
+            "resident_bytes": 2892513280
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1604782648,
+            "peak_footprint_bytes": 1669024336,
+            "resident_bytes": 2892480512
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 395494336,
+            "peak_footprint_bytes": 1669024336,
+            "resident_bytes": 363905024
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 28,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 206.756,
+          "min_ms": 164.896,
+          "median_ms": 165.824,
+          "p90_ms": 166.234,
+          "ane_evaluations": 176,
+          "ane_tokens": 28,
+          "partial_tiles": 0,
+          "first_prefill_ms": 165.941,
+          "second_prefill_ms": 165.938,
+          "cold_total_ms": 3418.233,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 3045.536
+        }
+      },
+      "metal": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3981744,
+            "peak_footprint_bytes": 3981744,
+            "resident_bytes": 12681216
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1331431752,
+            "peak_footprint_bytes": 1331431752,
+            "resident_bytes": 2660204544
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1378175304,
+            "peak_footprint_bytes": 1378175304,
+            "resident_bytes": 2662694912
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1378404680,
+            "peak_footprint_bytes": 1378404680,
+            "resident_bytes": 2662940672
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 850363472,
+            "peak_footprint_bytes": 1378699592,
+            "resident_bytes": 815071232
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 28,
+          "layers": 0,
+          "repeats": 9,
+          "load_ms": 202.433,
+          "min_ms": 173.666,
+          "median_ms": 173.691,
+          "p90_ms": 173.787,
+          "ane_evaluations": 0,
+          "ane_tokens": 0,
+          "partial_tiles": 0,
+          "first_prefill_ms": 196.993,
+          "second_prefill_ms": 173.837,
+          "cold_total_ms": 399.426,
+          "compilation_attempts": 0,
+          "auto_policy": 1,
+          "primed": 0,
+          "prime_ms": 0.0
+        }
+      }
+    },
+    {
+      "tokens": 32,
+      "before": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3998128,
+            "peak_footprint_bytes": 3998128,
+            "resident_bytes": 12697600
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1331661128,
+            "peak_footprint_bytes": 1331661128,
+            "resident_bytes": 2660433920
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1569802736,
+            "peak_footprint_bytes": 1635256840,
+            "resident_bytes": 2857533440
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1570064880,
+            "peak_footprint_bytes": 1635256840,
+            "resident_bytes": 2857795584
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1569999344,
+            "peak_footprint_bytes": 1635256840,
+            "resident_bytes": 2857730048
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 377439120,
+            "peak_footprint_bytes": 1635256840,
+            "resident_bytes": 345866240
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 32,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 207.959,
+          "min_ms": 162.933,
+          "median_ms": 164.0,
+          "p90_ms": 165.246,
+          "ane_evaluations": 176,
+          "ane_tokens": 32,
+          "partial_tiles": 0,
+          "first_prefill_ms": 167.247,
+          "second_prefill_ms": 162.897,
+          "cold_total_ms": 3471.013,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 3095.806
+        }
+      },
+      "after": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3867056,
+            "peak_footprint_bytes": 3867056,
+            "resident_bytes": 12599296
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1331546440,
+            "peak_footprint_bytes": 1331546440,
+            "resident_bytes": 2660335616
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1604602424,
+            "peak_footprint_bytes": 1669040720,
+            "resident_bytes": 2892300288
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1604864568,
+            "peak_footprint_bytes": 1669040720,
+            "resident_bytes": 2892562432
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1604815416,
+            "peak_footprint_bytes": 1669040720,
+            "resident_bytes": 2892513280
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 344179528,
+            "peak_footprint_bytes": 1669040720,
+            "resident_bytes": 312672256
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 32,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 201.508,
+          "min_ms": 174.811,
+          "median_ms": 175.026,
+          "p90_ms": 175.232,
+          "ane_evaluations": 176,
+          "ane_tokens": 32,
+          "partial_tiles": 0,
+          "first_prefill_ms": 175.509,
+          "second_prefill_ms": 174.863,
+          "cold_total_ms": 3488.323,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 3111.306
+        }
+      },
+      "metal": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3948976,
+            "peak_footprint_bytes": 3948976,
+            "resident_bytes": 12648448
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1331611976,
+            "peak_footprint_bytes": 1331611976,
+            "resident_bytes": 2660384768
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1378666824,
+            "peak_footprint_bytes": 1378666824,
+            "resident_bytes": 2662891520
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1378928968,
+            "peak_footprint_bytes": 1378928968,
+            "resident_bytes": 2663170048
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 736101360,
+            "peak_footprint_bytes": 1379191112,
+            "resident_bytes": 703168512
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 32,
+          "layers": 0,
+          "repeats": 9,
+          "load_ms": 171.372,
+          "min_ms": 197.659,
+          "median_ms": 197.695,
+          "p90_ms": 197.772,
+          "ane_evaluations": 0,
+          "ane_tokens": 0,
+          "partial_tiles": 0,
+          "first_prefill_ms": 223.955,
+          "second_prefill_ms": 197.77,
+          "cold_total_ms": 395.327,
+          "compilation_attempts": 0,
+          "auto_policy": 1,
+          "primed": 0,
+          "prime_ms": 0.0
+        }
+      }
+    },
+    {
+      "tokens": 56,
+      "before": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3965360,
+            "peak_footprint_bytes": 3965360,
+            "resident_bytes": 12664832
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1332300104,
+            "peak_footprint_bytes": 1332300104,
+            "resident_bytes": 2661072896
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1572538888,
+            "peak_footprint_bytes": 1637992992,
+            "resident_bytes": 2858287104
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1576716832,
+            "peak_footprint_bytes": 1637992992,
+            "resident_bytes": 2864414720
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1577110048,
+            "peak_footprint_bytes": 1637992992,
+            "resident_bytes": 2864807936
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 381567888,
+            "peak_footprint_bytes": 1637992992,
+            "resident_bytes": 349995008
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 4194304,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 4194304,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 56,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 187.547,
+          "min_ms": 296.184,
+          "median_ms": 297.076,
+          "p90_ms": 298.421,
+          "ane_evaluations": 176,
+          "ane_tokens": 56,
+          "partial_tiles": 0,
+          "first_prefill_ms": 299.187,
+          "second_prefill_ms": 297.571,
+          "cold_total_ms": 3346.792,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 2860.058
+        }
+      },
+      "after": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3899824,
+            "peak_footprint_bytes": 3899824,
+            "resident_bytes": 12632064
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1332316488,
+            "peak_footprint_bytes": 1332316488,
+            "resident_bytes": 2661105664
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1607338552,
+            "peak_footprint_bytes": 1671776848,
+            "resident_bytes": 2893070336
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1611483704,
+            "peak_footprint_bytes": 1671776848,
+            "resident_bytes": 2899181568
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1611483704,
+            "peak_footprint_bytes": 1671776848,
+            "resident_bytes": 2899181568
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 352371552,
+            "peak_footprint_bytes": 1671776848,
+            "resident_bytes": 320847872
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 4194304,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 4194304,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 56,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 202.01,
+          "min_ms": 307.781,
+          "median_ms": 308.641,
+          "p90_ms": 310.268,
+          "ane_evaluations": 176,
+          "ane_tokens": 56,
+          "partial_tiles": 0,
+          "first_prefill_ms": 312.284,
+          "second_prefill_ms": 309.096,
+          "cold_total_ms": 3618.895,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 3104.601
+        }
+      },
+      "metal": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3965360,
+            "peak_footprint_bytes": 3965360,
+            "resident_bytes": 12664832
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1332382048,
+            "peak_footprint_bytes": 1332382048,
+            "resident_bytes": 2661171200
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1381517664,
+            "peak_footprint_bytes": 1381517664,
+            "resident_bytes": 2663989248
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1381878112,
+            "peak_footprint_bytes": 1381878112,
+            "resident_bytes": 2664366080
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 736101384,
+            "peak_footprint_bytes": 1381943648,
+            "resident_bytes": 703184896
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 56,
+          "layers": 0,
+          "repeats": 9,
+          "load_ms": 170.124,
+          "min_ms": 344.994,
+          "median_ms": 345.169,
+          "p90_ms": 345.277,
+          "ane_evaluations": 0,
+          "ane_tokens": 0,
+          "partial_tiles": 0,
+          "first_prefill_ms": 370.367,
+          "second_prefill_ms": 345.127,
+          "cold_total_ms": 540.491,
+          "compilation_attempts": 0,
+          "auto_policy": 1,
+          "primed": 0,
+          "prime_ms": 0.0
+        }
+      }
+    },
+    {
+      "tokens": 128,
+      "before": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 4014512,
+            "peak_footprint_bytes": 4014512,
+            "resident_bytes": 12713984
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1334741344,
+            "peak_footprint_bytes": 1334741344,
+            "resident_bytes": 2663497728
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1580861984,
+            "peak_footprint_bytes": 1646316088,
+            "resident_bytes": 2860695552
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1590315552,
+            "peak_footprint_bytes": 1646316088,
+            "resident_bytes": 2878013440
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1591331360,
+            "peak_footprint_bytes": 1646316088,
+            "resident_bytes": 2879029248
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 387466128,
+            "peak_footprint_bytes": 1646316088,
+            "resident_bytes": 355893248
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 8388608,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 8388608,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 128,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 202.288,
+          "min_ms": 643.666,
+          "median_ms": 645.186,
+          "p90_ms": 648.643,
+          "ane_evaluations": 176,
+          "ane_tokens": 128,
+          "partial_tiles": 0,
+          "first_prefill_ms": 650.494,
+          "second_prefill_ms": 645.492,
+          "cold_total_ms": 3734.678,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 2881.895
+        }
+      },
+      "after": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3899824,
+            "peak_footprint_bytes": 3899824,
+            "resident_bytes": 12632064
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1334610272,
+            "peak_footprint_bytes": 1334610272,
+            "resident_bytes": 2663383040
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1615530528,
+            "peak_footprint_bytes": 1679968824,
+            "resident_bytes": 2895380480
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1624984096,
+            "peak_footprint_bytes": 1679968824,
+            "resident_bytes": 2912698368
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1624934944,
+            "peak_footprint_bytes": 1679968824,
+            "resident_bytes": 2912649216
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 404865936,
+            "peak_footprint_bytes": 1679968824,
+            "resident_bytes": 373309440
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 8388608,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 8388608,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 128,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 201.535,
+          "min_ms": 662.695,
+          "median_ms": 666.041,
+          "p90_ms": 667.582,
+          "ane_evaluations": 176,
+          "ane_tokens": 128,
+          "partial_tiles": 0,
+          "first_prefill_ms": 669.397,
+          "second_prefill_ms": 666.032,
+          "cold_total_ms": 3950.303,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 3079.371
+        }
+      },
+      "metal": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3948976,
+            "peak_footprint_bytes": 3948976,
+            "resident_bytes": 12648448
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1334659424,
+            "peak_footprint_bytes": 1334659424,
+            "resident_bytes": 2663415808
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1390332256,
+            "peak_footprint_bytes": 1390332256,
+            "resident_bytes": 2667462656
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1390709088,
+            "peak_footprint_bytes": 1390741856,
+            "resident_bytes": 2667855872
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 819086392,
+            "peak_footprint_bytes": 1390741856,
+            "resident_bytes": 786104320
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 128,
+          "layers": 0,
+          "repeats": 9,
+          "load_ms": 170.287,
+          "min_ms": 802.896,
+          "median_ms": 803.203,
+          "p90_ms": 804.619,
+          "ane_evaluations": 0,
+          "ane_tokens": 0,
+          "partial_tiles": 0,
+          "first_prefill_ms": 829.339,
+          "second_prefill_ms": 803.136,
+          "cold_total_ms": 999.626,
+          "compilation_attempts": 0,
+          "auto_policy": 1,
+          "primed": 0,
+          "prime_ms": 0.0
+        }
+      }
+    },
+    {
+      "tokens": 512,
+      "before": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3998128,
+            "peak_footprint_bytes": 3998128,
+            "resident_bytes": 12697600
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1347438944,
+            "peak_footprint_bytes": 1347438944,
+            "resident_bytes": 2676195328
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1624902200,
+            "peak_footprint_bytes": 1690356304,
+            "resident_bytes": 2873262080
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1629080144,
+            "peak_footprint_bytes": 1690356304,
+            "resident_bytes": 2916745216
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1629096528,
+            "peak_footprint_bytes": 1690356304,
+            "resident_bytes": 2916761600
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 288129792,
+            "peak_footprint_bytes": 1690356304,
+            "resident_bytes": 256655360
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 33554432,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 1048576,
+            "result_bytes": 33554432,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 512,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 202.308,
+          "min_ms": 2935.107,
+          "median_ms": 2941.55,
+          "p90_ms": 2950.195,
+          "ane_evaluations": 176,
+          "ane_tokens": 512,
+          "partial_tiles": 0,
+          "first_prefill_ms": 2960.095,
+          "second_prefill_ms": 2934.834,
+          "cold_total_ms": 6003.637,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 2841.233
+        }
+      },
+      "after": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3899824,
+            "peak_footprint_bytes": 3899824,
+            "resident_bytes": 12632064
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1347455328,
+            "peak_footprint_bytes": 1347455328,
+            "resident_bytes": 2676228096
+          },
+          {
+            "phase": "primed",
+            "footprint_bytes": 1659718224,
+            "peak_footprint_bytes": 1724156520,
+            "resident_bytes": 2908078080
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1663879760,
+            "peak_footprint_bytes": 1724156520,
+            "resident_bytes": 2951561216
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1663879760,
+            "peak_footprint_bytes": 1724156520,
+            "resident_bytes": 2951561216
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 388842360,
+            "peak_footprint_bytes": 1724156520,
+            "resident_bytes": 357203968
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "primed",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 2097152,
+            "programs": 16
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 33554432,
+            "programs": 16
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 131072,
+            "output_bytes": 2097152,
+            "result_bytes": 33554432,
+            "programs": 16
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 512,
+          "layers": 16,
+          "repeats": 9,
+          "load_ms": 204.893,
+          "min_ms": 3049.846,
+          "median_ms": 3058.301,
+          "p90_ms": 3067.209,
+          "ane_evaluations": 176,
+          "ane_tokens": 512,
+          "partial_tiles": 0,
+          "first_prefill_ms": 3051.721,
+          "second_prefill_ms": 3057.103,
+          "cold_total_ms": 6285.095,
+          "compilation_attempts": 16,
+          "auto_policy": 1,
+          "primed": 1,
+          "prime_ms": 3028.481
+        }
+      },
+      "metal": {
+        "memory": [
+          {
+            "phase": "device",
+            "footprint_bytes": 3948976,
+            "peak_footprint_bytes": 3948976,
+            "resident_bytes": 12648448
+          },
+          {
+            "phase": "loaded",
+            "footprint_bytes": 1347209568,
+            "peak_footprint_bytes": 1347209568,
+            "resident_bytes": 2675965952
+          },
+          {
+            "phase": "first_prefill",
+            "footprint_bytes": 1437862288,
+            "peak_footprint_bytes": 1437862288,
+            "resident_bytes": 2686648320
+          },
+          {
+            "phase": "steady",
+            "footprint_bytes": 1437944208,
+            "peak_footprint_bytes": 1447365008,
+            "resident_bytes": 2686746624
+          },
+          {
+            "phase": "destroyed",
+            "footprint_bytes": 784696376,
+            "peak_footprint_bytes": 1447365008,
+            "resident_bytes": 766394368
+          }
+        ],
+        "scratch": [
+          {
+            "phase": "device",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "loaded",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "first_prefill",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "steady",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          },
+          {
+            "phase": "destroyed",
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "result_bytes": 0,
+            "programs": 0
+          }
+        ],
+        "benchmark": {
+          "tokens": 512,
+          "layers": 0,
+          "repeats": 9,
+          "load_ms": 170.897,
+          "min_ms": 3507.968,
+          "median_ms": 3508.89,
+          "p90_ms": 3509.542,
+          "ane_evaluations": 0,
+          "ane_tokens": 0,
+          "partial_tiles": 0,
+          "first_prefill_ms": 3534.612,
+          "second_prefill_ms": 3510.69,
+          "cold_total_ms": 3705.51,
+          "compilation_attempts": 0,
+          "auto_policy": 1,
+          "primed": 0,
+          "prime_ms": 0.0
+        }
+      }
+    }
+  ]
+}

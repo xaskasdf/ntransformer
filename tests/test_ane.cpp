@@ -112,6 +112,33 @@ int main() {
     }
     if (ffn->forward_projections(output.data(), invalid.data(), 1) || output[0] != 123.f) return 1;
     std::puts("PASS: planar projections, scratch reuse, aliasing and later-tile failure atomicity");
+    // The low partial must survive publishing the sum: rounding the complete
+    // dot product back to FP16 would erase 2^-12 beside 1.0.
+    {
+        std::vector<float> split_gate(hidden * intermediate), split_up(split_gate.size());
+        for (int c = 0; c < intermediate; ++c) {
+            split_gate[c * hidden] = 1.f;
+            split_up[c * hidden] = -1.f;
+            split_gate[c * hidden + hidden / 2] = split_up[c * hidden + hidden / 2] = 0x1p-12f;
+        }
+        auto precise = nt::ane::FusedFFN::create(split_gate.data(), split_up.data(), nullptr,
+            nt::DType::F32, nt::DType::F32, nt::DType::F32, hidden, intermediate,
+            nt::ane::FusedFFN::Output::Projections);
+        std::vector<float> input(33 * hidden, 1.f), result(33 * 2 * intermediate);
+        if (!precise || !precise->forward_projections(result.data(), input.data(), 33)) return 1;
+        for (size_t i = 0; i < result.size(); ++i)
+            if (result[i] != (i < result.size() / 2 ? 1.f : -1.f) + 0x1p-12f) return 1;
+        // Odd multiples of 32 keep the unsplit path rather than misaligning slices.
+        std::vector<float> odd_weights(96 * 32);
+        for (int c = 0; c < 32; ++c) odd_weights[c * 96 + 95] = .5f;
+        auto odd = nt::ane::FusedFFN::create(odd_weights.data(), odd_weights.data(), nullptr,
+            nt::DType::F32, nt::DType::F32, nt::DType::F32, 96, 32,
+            nt::ane::FusedFFN::Output::Projections);
+        input.assign(33 * 96, 2.f); result.assign(33 * 64, 0.f);
+        if (!odd || !odd->forward_projections(result.data(), input.data(), 33)) return 1;
+        for (float value : result) if (value != 1.f) return 1;
+    }
+    std::puts("PASS: FP32 partial sum retains low bits; odd channel alignment stays unsplit");
     // Exercise both scaling guards with exactly representable diagonal weights:
     // 1000*16 fits FP16 but 8*1000*16 overflows; 5000*16 overflows at input.
     std::fill(gate.begin(), gate.end(), 0.f);

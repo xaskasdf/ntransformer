@@ -7,6 +7,8 @@ namespace nt::ane {
 // Input is [tokens,hidden] FP32. Output has hidden channels for Full,
 // intermediate channels for Gated, or 2*intermediate for Projections (gate,up).
 // Calls are serialized. The runtime packs channel-major FP16 tiles.
+// Projections split the reduction in two when hidden is divisible by 64;
+// the host adds partial outputs in FP32 before publishing gate/up.
 class FusedFFN {
 public:
     static constexpr int tile_tokens = 32;

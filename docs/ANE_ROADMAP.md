@@ -15,6 +15,10 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
   comprobados con dimensiones/modos alternados; reducción de huella medida en M3.
 - Escala de entrada 16 con protección de rango; 120 comparaciones multicapa
   pasan el criterio numérico en M3, Llama 3.2 1B Q8_0.
+- Proyecciones divididas en dos reducciones alineadas y suma FP32 en el host:
+  corrigen una regresión de redondeo descubierta con texto de 255 tokens.
+  Cobertura adicional de texto UTF-8, variante ASCII y fronteras hasta 512 tokens;
+  los límites numéricos se mantienen sin relajación.
 - Benchmark de modelo con sincronización, calentamiento y carga separada.
 - Política automática calibrada en M3 tras optimizar la transposición: colas de
   24–31 tokens y solicitudes de 28–31 con programa ya compilado. No compila para
@@ -45,6 +49,9 @@ Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
    como sobrecarga eliminable. Ampliar la calibración automática a otros modelos,
    formatos y generaciones de Apple; los umbrales actuales solo tienen evidencia
    en M3/Q8_0. Medir contextos mayores y comprobar siempre la ejecución efectiva.
+   Reducir el coste de las proyecciones parciales: la corrección numérica añade
+   aproximadamente 3–7% de latencia y 32–33 MiB de huella con 16 capas en M3,
+   manteniendo los casos de regresión y los umbrales de precisión.
 2. **Amortización del dispatch.** Comparar tiles mayores y otras fusiones lineales
    contra la ruta actual. Exigir pruebas en ambos lados de cada frontera de tile,
    entradas cambiantes, alias y errores tardíos. No llevar SiLU de nuevo a ANE
