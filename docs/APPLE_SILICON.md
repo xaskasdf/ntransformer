@@ -376,3 +376,60 @@ Metal sin ANE conserva **3/3**.
 NT_TEST_Q4_MODEL=/path/to/llama-3.2-1b-instruct-q4_k_m.gguf \
   build/apple/src/metal/test_metal_inference --ane-fallback 16
 ```
+
+### Perfilado y transposición de salida por bloques (2026-12-12)
+
+`benchmark_apple ... --profile` habilita contadores de tiempo de pared dentro de
+`FusedFFN`: preparación de pesos, llamada al puente de compilación, preparación de
+entrada, escritura de IOSurface, evaluación, lectura y salida CPU. Está desactivado
+por defecto. Los totales incluyen dos calentamientos y las muestras medidas;
+`compilation_ms` **incluye** `weights_ms` y `bridge_compile_ms`, no se suman entre sí.
+El puente de compilación incluye archivos temporales, compilación, carga e I/O;
+no mide exclusivamente el compilador ANE. No se mide aquí la espera de Metal antes
+de entrar en FFN, atención, SiLU/down ni la espera del mutex.
+
+El perfil mostró que reorganizar la salida era costoso. La conversión ahora hace
+la transposición en bloques de **32 canales × 4 tokens**, en lugar de recorrer
+todas las filas de tokens por canal. Además, sustituye la división por la escala
+por multiplicación con su recíproco exacto: las únicas escalas son 1 y 16. Se
+mantienen la validación de valores finitos y la publicación atómica de la salida.
+
+M3, Q8_0, 16 capas, Release; media de la fase de salida por prefill, incluyendo
+validación, transposición, staging y copia al destino, sobre 11 llamadas:
+
+| Tokens | Salida anterior (ms) | Salida por bloques (ms) |
+|---:|---:|---:|
+| 32 | 30,669 | 5,060 |
+| 128 | 124,006 | 21,431 |
+
+La medición posterior **sin perfilado** dio estas medianas de prefill completo,
+con nueve muestras tras dos calentamientos:
+
+| Tokens | Metal (ms) | ANE 16 capas (ms) | Reducción de latencia |
+|---:|---:|---:|---:|
+| 32 | 197,663 | 170,815 | 13,6% |
+| 128 | 803,573 | 646,610 | 19,5% |
+
+La primera compilación sigue siendo costosa: el perfil posterior atribuyó unos
+0,44 s a preparar pesos y 2,10–2,13 s al puente, dentro de 2,55–2,57 s totales.
+La evaluación ANE es ahora la mayor parte del tiempo dentro de la ruta perfilada.
+Estas cifras describen el mismo M3 y modelo; no implican una mejora universal.
+
+Debug y Release pasan **12/12** tests, incluyendo los cálculos de referencia con
+perfilado activado y la comprobación de detener/reiniciar los contadores. Metal
+sin ANE pasa **3/3**. Las métricas impresas de las 168 comparaciones multicapa y
+de política coinciden con las guardadas antes del cambio; se conservan los umbrales.
+
+También se midieron tiles casi llenos **antes** de esta optimización. Con 28/29/30
+tokens aislados no hubo una mejora estable al forzar ANE; con 31 sí. En cambio,
+con 60/61/62/63 tokens, llevar la cola casi llena a ANE fue más rápido que dejarla
+en Metal. El nuevo coste de transposición cambia ese cruce: hay que repetir la
+calibración antes de fijar una regla. La política predeterminada sigue usando
+bloques completos y la opción de forzar tiles parciales permanece disponible.
+
+[Perfiles completos, comparación sin perfilado y barrido previo](benchmarks/apple-m3-2026-12-12/output-transpose-profile.json).
+
+```bash
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
+  build/apple-release/src/metal/benchmark_apple 128 9 --profile
+```

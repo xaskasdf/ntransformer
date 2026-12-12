@@ -1,0 +1,527 @@
+{
+  "date": "2026-12-12",
+  "hardware": "Apple M3, 16 GiB",
+  "os": "macOS 26.6",
+  "compiler": "AppleClang 21",
+  "model": "Llama 3.2 1B Instruct Q8_0",
+  "build": "Release",
+  "warmups": 2,
+  "samples": 9,
+  "units": "milliseconds",
+  "baseline": "204042e + optional profiling, before blocked transpose",
+  "candidate": "32-channel by 4-token blocked transpose and exact reciprocal for scales 1 and 16",
+  "profile_scope": "Aggregate over two warmups and nine measured prefills; host wall clock inside FusedFFN only. compilation_ms contains weights_ms and bridge_compile_ms. Excludes Metal synchronization, attention/SiLU/down and time waiting for runtime mutex.",
+  "before": [
+    {
+      "benchmark": {
+        "tokens": 7,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 202.644,
+        "min_ms": 48.028,
+        "median_ms": 48.057,
+        "p90_ms": 48.251,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 70.201,
+        "second_prefill_ms": 48.141,
+        "cold_total_ms": 272.845,
+        "compilation_attempts": 0
+      },
+      "profile": {
+        "compilation_ms": 0.0,
+        "weights_ms": 0.0,
+        "bridge_compile_ms": 0.0,
+        "input_ms": 0.0,
+        "write_ms": 0.0,
+        "evaluate_ms": 0.0,
+        "read_ms": 0.0,
+        "output_ms": 0.0,
+        "tile_evaluations": 0
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 32,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 166.962,
+        "min_ms": 188.597,
+        "median_ms": 189.173,
+        "p90_ms": 190.68,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3045.347,
+        "second_prefill_ms": 193.724,
+        "cold_total_ms": 3212.31,
+        "compilation_attempts": 16
+      },
+      "profile": {
+        "compilation_ms": 2738.947,
+        "weights_ms": 441.209,
+        "bridge_compile_ms": 2296.051,
+        "input_ms": 11.412,
+        "write_ms": 1.017,
+        "evaluate_ms": 581.788,
+        "read_ms": 7.316,
+        "output_ms": 337.362,
+        "tile_evaluations": 176
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 128,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 194.275,
+        "min_ms": 750.793,
+        "median_ms": 752.794,
+        "p90_ms": 754.235,
+        "ane_evaluations": 176,
+        "ane_tokens": 128,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3479.49,
+        "second_prefill_ms": 756.465,
+        "cold_total_ms": 3673.766,
+        "compilation_attempts": 16
+      },
+      "profile": {
+        "compilation_ms": 2589.838,
+        "weights_ms": 439.634,
+        "bridge_compile_ms": 2148.619,
+        "input_ms": 41.609,
+        "write_ms": 2.837,
+        "evaluate_ms": 2337.261,
+        "read_ms": 18.453,
+        "output_ms": 1364.07,
+        "tile_evaluations": 704
+      }
+    }
+  ],
+  "after_profiled": [
+    {
+      "benchmark": {
+        "tokens": 32,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 194.865,
+        "min_ms": 170.27,
+        "median_ms": 171.071,
+        "p90_ms": 171.773,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 2821.839,
+        "second_prefill_ms": 170.448,
+        "cold_total_ms": 3016.704,
+        "compilation_attempts": 16
+      },
+      "profile": {
+        "compilation_ms": 2546.682,
+        "weights_ms": 443.931,
+        "bridge_compile_ms": 2101.169,
+        "input_ms": 11.472,
+        "write_ms": 0.958,
+        "evaluate_ms": 638.536,
+        "read_ms": 7.923,
+        "output_ms": 55.658,
+        "tile_evaluations": 176
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 128,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 191.975,
+        "min_ms": 646.134,
+        "median_ms": 647.512,
+        "p90_ms": 648.034,
+        "ane_evaluations": 176,
+        "ane_tokens": 128,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3333.644,
+        "second_prefill_ms": 654.275,
+        "cold_total_ms": 3525.619,
+        "compilation_attempts": 16
+      },
+      "profile": {
+        "compilation_ms": 2569.855,
+        "weights_ms": 441.579,
+        "bridge_compile_ms": 2125.896,
+        "input_ms": 44.897,
+        "write_ms": 3.423,
+        "evaluate_ms": 2319.715,
+        "read_ms": 19.817,
+        "output_ms": 235.742,
+        "tile_evaluations": 704
+      }
+    }
+  ],
+  "after_unprofiled": [
+    {
+      "benchmark": {
+        "tokens": 32,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 202.392,
+        "min_ms": 197.642,
+        "median_ms": 197.663,
+        "p90_ms": 197.703,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 218.081,
+        "second_prefill_ms": 197.729,
+        "cold_total_ms": 420.473,
+        "compilation_attempts": 0
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 32,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 163.474,
+        "min_ms": 170.358,
+        "median_ms": 170.815,
+        "p90_ms": 171.183,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 2927.78,
+        "second_prefill_ms": 172.236,
+        "cold_total_ms": 3091.253,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 128,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 195.942,
+        "min_ms": 803.35,
+        "median_ms": 803.573,
+        "p90_ms": 803.741,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 828.694,
+        "second_prefill_ms": 803.416,
+        "cold_total_ms": 1024.636,
+        "compilation_attempts": 0
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 128,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 163.885,
+        "min_ms": 645.562,
+        "median_ms": 646.61,
+        "p90_ms": 647.834,
+        "ane_evaluations": 176,
+        "ane_tokens": 128,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3387.771,
+        "second_prefill_ms": 655.107,
+        "cold_total_ms": 3551.656,
+        "compilation_attempts": 16
+      }
+    }
+  ],
+  "near_full_before_optimization": [
+    {
+      "benchmark": {
+        "tokens": 28,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 176.33,
+        "min_ms": 173.443,
+        "median_ms": 173.483,
+        "p90_ms": 173.512,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 194.411,
+        "second_prefill_ms": 173.718,
+        "cold_total_ms": 370.741,
+        "compilation_attempts": 0
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 28,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 165.082,
+        "min_ms": 180.564,
+        "median_ms": 181.0,
+        "p90_ms": 181.436,
+        "ane_evaluations": 176,
+        "ane_tokens": 28,
+        "partial_tiles": 1,
+        "first_prefill_ms": 3117.151,
+        "second_prefill_ms": 182.99,
+        "cold_total_ms": 3282.232,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 29,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 193.957,
+        "min_ms": 179.238,
+        "median_ms": 179.295,
+        "p90_ms": 179.452,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 202.354,
+        "second_prefill_ms": 179.521,
+        "cold_total_ms": 396.31,
+        "compilation_attempts": 0
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 29,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 168.182,
+        "min_ms": 182.232,
+        "median_ms": 182.768,
+        "p90_ms": 183.876,
+        "ane_evaluations": 176,
+        "ane_tokens": 29,
+        "partial_tiles": 1,
+        "first_prefill_ms": 2925.377,
+        "second_prefill_ms": 186.822,
+        "cold_total_ms": 3093.559,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 30,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 191.822,
+        "min_ms": 186.031,
+        "median_ms": 186.059,
+        "p90_ms": 186.102,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 209.051,
+        "second_prefill_ms": 186.201,
+        "cold_total_ms": 400.874,
+        "compilation_attempts": 0
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 30,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 165.397,
+        "min_ms": 184.592,
+        "median_ms": 188.025,
+        "p90_ms": 189.857,
+        "ane_evaluations": 176,
+        "ane_tokens": 30,
+        "partial_tiles": 1,
+        "first_prefill_ms": 2922.351,
+        "second_prefill_ms": 186.02,
+        "cold_total_ms": 3087.747,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 31,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 194.35,
+        "min_ms": 191.528,
+        "median_ms": 191.544,
+        "p90_ms": 191.599,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 216.4,
+        "second_prefill_ms": 191.594,
+        "cold_total_ms": 410.75,
+        "compilation_attempts": 0
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 31,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 162.928,
+        "min_ms": 186.067,
+        "median_ms": 186.443,
+        "p90_ms": 187.561,
+        "ane_evaluations": 176,
+        "ane_tokens": 31,
+        "partial_tiles": 1,
+        "first_prefill_ms": 2973.883,
+        "second_prefill_ms": 191.293,
+        "cold_total_ms": 3136.81,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 60,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 196.108,
+        "min_ms": 369.305,
+        "median_ms": 371.0,
+        "p90_ms": 372.555,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3127.969,
+        "second_prefill_ms": 373.867,
+        "cold_total_ms": 3324.078,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 60,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 195.239,
+        "min_ms": 364.654,
+        "median_ms": 366.331,
+        "p90_ms": 370.434,
+        "ane_evaluations": 176,
+        "ane_tokens": 60,
+        "partial_tiles": 1,
+        "first_prefill_ms": 3115.838,
+        "second_prefill_ms": 369.679,
+        "cold_total_ms": 3311.077,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 61,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 194.012,
+        "min_ms": 372.057,
+        "median_ms": 374.631,
+        "p90_ms": 376.822,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3103.824,
+        "second_prefill_ms": 378.535,
+        "cold_total_ms": 3297.836,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 61,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 195.638,
+        "min_ms": 367.709,
+        "median_ms": 369.361,
+        "p90_ms": 371.983,
+        "ane_evaluations": 176,
+        "ane_tokens": 61,
+        "partial_tiles": 1,
+        "first_prefill_ms": 3126.928,
+        "second_prefill_ms": 372.425,
+        "cold_total_ms": 3322.566,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 62,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 196.894,
+        "min_ms": 383.993,
+        "median_ms": 384.743,
+        "p90_ms": 386.709,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3174.505,
+        "second_prefill_ms": 389.363,
+        "cold_total_ms": 3371.398,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 62,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 199.994,
+        "min_ms": 369.935,
+        "median_ms": 375.126,
+        "p90_ms": 376.451,
+        "ane_evaluations": 176,
+        "ane_tokens": 62,
+        "partial_tiles": 1,
+        "first_prefill_ms": 3143.222,
+        "second_prefill_ms": 372.383,
+        "cold_total_ms": 3343.216,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 63,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 198.226,
+        "min_ms": 386.715,
+        "median_ms": 388.421,
+        "p90_ms": 391.414,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3166.744,
+        "second_prefill_ms": 393.069,
+        "cold_total_ms": 3364.97,
+        "compilation_attempts": 16
+      }
+    },
+    {
+      "benchmark": {
+        "tokens": 63,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 195.778,
+        "min_ms": 370.963,
+        "median_ms": 373.032,
+        "p90_ms": 375.283,
+        "ane_evaluations": 176,
+        "ane_tokens": 63,
+        "partial_tiles": 1,
+        "first_prefill_ms": 3187.717,
+        "second_prefill_ms": 374.913,
+        "cold_total_ms": 3383.495,
+        "compilation_attempts": 16
+      }
+    }
+  ]
+}

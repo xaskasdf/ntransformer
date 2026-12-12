@@ -6,6 +6,7 @@
 #include <mutex>
 #include <vector>
 #include <algorithm>
+#include <chrono>
 
 namespace nt::ane {
 namespace {
@@ -14,6 +15,19 @@ std::recursive_mutex runtime_mutex;
 size_t evaluations = 0;
 size_t evaluated_tokens = 0;
 size_t compilation_attempts = 0;
+bool profiling = false;
+FusedFFN::Profile profile_data;
+class ProfileScope {
+    using Clock = std::chrono::steady_clock;
+    double* total_;
+    Clock::time_point start_;
+public:
+    explicit ProfileScope(double& total) : total_(profiling ? &total : nullptr),
+        start_(total_ ? Clock::now() : Clock::time_point{}) {}
+    ~ProfileScope() {
+        if (total_) *total_ += std::chrono::duration<double, std::milli>(Clock::now() - start_).count();
+    }
+};
 float half_value(uint16_t bits) {
     __fp16 value;
     std::memcpy(&value, &bits, sizeof(value));
@@ -66,10 +80,20 @@ size_t FusedFFN::compilation_attempt_count() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     return compilation_attempts;
 }
+void FusedFFN::set_profiling(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    if (enabled) profile_data = {};
+    profiling = enabled;
+}
+FusedFFN::Profile FusedFFN::profile() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    return profile_data;
+}
 std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, const void* down,
     DType gt, DType ut, DType dt, int hidden, int intermediate, Output output) {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     const bool fuse_down = output == Output::Full;
+    ProfileScope compilation_time(profile_data.compilation_ms);
     ++compilation_attempts;
     // Bound compilation memory and avoid the historical per-process compile exhaustion.
     if (hidden <= 0 || intermediate <= 0 || hidden % 32 || intermediate % 32 ||
@@ -81,6 +105,7 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
         const DType types[] = {gt, ut, dt};
         std::vector<uint8_t> blobs[3];
         for (int i = 0; i < (fuse_down ? 3 : 2); ++i) {
+            ProfileScope weight_time(profile_data.weights_ms);
             auto values = unpack(sources[i], types[i], count);
             if (values.empty()) return {};
             size_t bytes = 0;
@@ -124,8 +149,11 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
         impl.mode = output;
         impl.outputs = fuse_down ? hidden : intermediate * (output == Output::Projections ? 2 : 1);
         size_t output_bytes = size_t(impl.outputs) * spatial * sizeof(__fp16);
-        impl.kernel = ane_bridge_compile_multi_weights(mil.UTF8String, [mil lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
-            names, data, sizes, fuse_down ? 3 : 2, 1, &io_bytes, 1, &output_bytes);
+        {
+            ProfileScope bridge_time(profile_data.bridge_compile_ms);
+            impl.kernel = ane_bridge_compile_multi_weights(mil.UTF8String, [mil lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
+                names, data, sizes, fuse_down ? 3 : 2, 1, &io_bytes, 1, &output_bytes);
+        }
         if (!impl.kernel) { result->impl_.reset(); return {}; }
         impl.input.resize(size_t(hidden) * spatial);
         impl.output.resize(size_t(impl.outputs) * spatial);
@@ -156,28 +184,50 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
     }
     // Stage the whole result: callers may alias input/output; failures must not partially overwrite input.
     // Keep one reusable allocation and unpack directly to the caller's required layout.
-    p.result.resize(size_t(tokens) * p.outputs);
+    {
+        ProfileScope output_time(profile_data.output_ms);
+        p.result.resize(size_t(tokens) * p.outputs);
+    }
     for (int start = 0; start < tokens; start += spatial) {
         int n = std::min(spatial, tokens - start);
         // Power-of-two scaling improves small-value projection accuracy on M3.
         // Only linear projections permit undoing this scale after evaluation.
         float scale = p.mode == Output::Projections ? 16.f : 1.f;
         const float* tile = input + size_t(start) * p.hidden;
-        for (size_t i = 0; i < size_t(n) * p.hidden; ++i) {
-            float value = tile[i];
-            if (!std::isfinite(value) || std::fabs(value) > 65504.f) return false;
-            if (std::fabs(value) > 65504.f / 16.f) scale = 1.f;
+        {
+            ProfileScope input_time(profile_data.input_ms);
+            for (size_t i = 0; i < size_t(n) * p.hidden; ++i) {
+                float value = tile[i];
+                if (!std::isfinite(value) || std::fabs(value) > 65504.f) return false;
+                if (std::fabs(value) > 65504.f / 16.f) scale = 1.f;
+            }
         }
         for (;;) {
-            std::fill(p.input.begin(), p.input.end(), __fp16(0));
-            for (int c = 0; c < p.hidden; ++c) for (int t = 0; t < n; ++t)
-                p.input[size_t(c) * spatial + t] = tile[size_t(t) * p.hidden + c] * scale;
-            size_t bytes = p.input.size() * sizeof(__fp16);
-            if (!ane_bridge_write_input(p.kernel, 0, p.input.data(), bytes) || !ane_bridge_eval(p.kernel) ||
-                !ane_bridge_read_output(p.kernel, 0, p.output.data(), p.output.size() * sizeof(__fp16))) return false;
+            {
+                ProfileScope input_time(profile_data.input_ms);
+                std::fill(p.input.begin(), p.input.end(), __fp16(0));
+                for (int c = 0; c < p.hidden; ++c) for (int t = 0; t < n; ++t)
+                    p.input[size_t(c) * spatial + t] = tile[size_t(t) * p.hidden + c] * scale;
+            }
+            {
+                ProfileScope write_time(profile_data.write_ms);
+                if (!ane_bridge_write_input(p.kernel, 0, p.input.data(), p.input.size() * sizeof(__fp16))) return false;
+            }
+            {
+                ProfileScope evaluate_time(profile_data.evaluate_ms);
+                if (profiling) ++profile_data.tile_evaluations;
+                if (!ane_bridge_eval(p.kernel)) return false;
+            }
+            {
+                ProfileScope read_time(profile_data.read_ms);
+                if (!ane_bridge_read_output(p.kernel, 0, p.output.data(), p.output.size() * sizeof(__fp16))) return false;
+            }
             bool finite = true;
-            for (int c = 0; c < p.outputs; ++c) for (int t = 0; t < n; ++t)
-                finite = std::isfinite(float(p.output[size_t(c) * spatial + t])) && finite;
+            {
+                ProfileScope output_time(profile_data.output_ms);
+                for (int c = 0; c < p.outputs; ++c) for (int t = 0; t < n; ++t)
+                    finite = std::isfinite(float(p.output[size_t(c) * spatial + t])) && finite;
+            }
             if (finite) break;
             // Input may fit FP16 while its projection does not. Retry once at
             // native scale before falling back to Metal; do not publish partial output.
@@ -185,22 +235,33 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
             scale = 1.f;
         }
         const size_t stride = planar ? p.outputs / 2 : p.outputs;
-        for (int c = 0; c < p.outputs; ++c) {
-            size_t base = planar
-                ? (size_t(c / stride) * tokens + start) * stride + c % stride
-                : size_t(start) * stride + c;
-            for (int t = 0; t < n; ++t) {
-                float value = float(p.output[size_t(c) * spatial + t]) / scale;
-                p.result[base + size_t(t) * stride] = value;
+        ProfileScope output_time(profile_data.output_ms);
+        // Transpose in small blocks: traversing all 32 token rows per channel
+        // can thrash cache sets when output rows have power-of-two strides.
+        // The only scales are 1 and 16, so this reciprocal is exact in FP32.
+        const float inverse_scale = 1.f / scale;
+        for (int plane = 0; plane < (planar ? 2 : 1); ++plane) {
+            for (size_t channel = 0; channel < stride; channel += 32) {
+                size_t end = std::min(channel + 32, stride);
+                for (int tile_token = 0; tile_token < n; tile_token += 4) {
+                    for (int t = tile_token; t < std::min(tile_token + 4, n); ++t) {
+                        float* row = p.result.data() + (size_t(plane) * tokens + start + t) * stride;
+                        for (size_t c = channel; c < end; ++c)
+                            row[c] = float(p.output[(size_t(plane) * stride + c) * spatial + t]) * inverse_scale;
+                    }
+                }
             }
         }
     }
-    if (up) {
-        auto middle = p.result.begin() + p.result.size() / 2;
-        std::copy(p.result.begin(), middle, output);
-        std::copy(middle, p.result.end(), up);
-    } else {
-        std::copy(p.result.begin(), p.result.end(), output);
+    {
+        ProfileScope output_time(profile_data.output_ms);
+        if (up) {
+            auto middle = p.result.begin() + p.result.size() / 2;
+            std::copy(p.result.begin(), middle, output);
+            std::copy(middle, p.result.end(), up);
+        } else {
+            std::copy(p.result.begin(), p.result.end(), output);
+        }
     }
     ++evaluations;
     evaluated_tokens += tokens;

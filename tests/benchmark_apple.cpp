@@ -18,10 +18,16 @@ int main(int argc, char** argv) {
     const char* path = std::getenv("NT_TEST_MODEL");
     int count = argc > 1 ? std::atoi(argv[1]) : 32;
     int repeats = argc > 2 ? std::atoi(argv[2]) : 9;
-    if (!path || count < 2 || count > 512 || repeats < 3 || repeats > 100) {
-        std::puts("Usage: NT_TEST_MODEL=model.gguf NT_ANE_LAYERS=N benchmark_apple [tokens:2..512] [repeats:3..100]");
+    bool profile = argc == 4 && std::strcmp(argv[3], "--profile") == 0;
+    if (!path || count < 2 || count > 512 || repeats < 3 || repeats > 100 || argc > 4 || (argc == 4 && !profile)) {
+        std::puts("Usage: NT_TEST_MODEL=model.gguf NT_ANE_LAYERS=N benchmark_apple [tokens:2..512] [repeats:3..100] [--profile]");
         return 1;
     }
+#ifdef NT_ANE
+    nt::ane::FusedFFN::set_profiling(profile);
+#else
+    if (profile) { std::puts("FAIL: ANE profiling requires USE_ANE=ON"); return 1; }
+#endif
     using Clock = std::chrono::steady_clock;
     auto& device = nt::CUDADevice::instance();
     if (!device.init()) return 1;
@@ -90,4 +96,17 @@ int main(int argc, char** argv) {
         count, requested, repeats, load_ms, times.front(), times[times.size() / 2],
         times[size_t(std::ceil(.9 * times.size())) - 1], evaluations, ane_tokens, int(partial),
         first_prefill_ms, second_prefill_ms, load_ms + first_prefill_ms, compilation_attempts);
+#ifdef NT_ANE
+    if (profile) {
+        auto p = nt::ane::FusedFFN::profile();
+        for (double value : {p.compilation_ms, p.weights_ms, p.bridge_compile_ms, p.input_ms,
+            p.write_ms, p.evaluate_ms, p.read_ms, p.output_ms})
+            if (!std::isfinite(value) || value < 0) return 1;
+        size_t tiles = evaluations * ((ane_tokens + 31) / 32);
+        if (p.tile_evaluations < tiles || (!tiles && p.tile_evaluations)) return 1;
+        std::printf("PROFILE compilation_ms=%.3f weights_ms=%.3f bridge_compile_ms=%.3f input_ms=%.3f write_ms=%.3f evaluate_ms=%.3f read_ms=%.3f output_ms=%.3f tile_evaluations=%zu\n",
+            p.compilation_ms, p.weights_ms, p.bridge_compile_ms, p.input_ms, p.write_ms,
+            p.evaluate_ms, p.read_ms, p.output_ms, p.tile_evaluations);
+    }
+#endif
 }

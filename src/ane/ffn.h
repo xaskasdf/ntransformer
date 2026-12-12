@@ -24,6 +24,15 @@ public:
     static size_t evaluation_count();
     static size_t evaluated_token_count(); // Successful calls, excluding padded tile positions.
     static size_t compilation_attempt_count(); // Includes unsupported/rejected programs.
+    struct Profile {
+        double compilation_ms = 0, weights_ms = 0, bridge_compile_ms = 0;
+        double input_ms = 0, write_ms = 0, evaluate_ms = 0, read_ms = 0, output_ms = 0;
+        size_t tile_evaluations = 0; // Includes retries and padded tiles.
+    };
+    // Optional host-wall-clock diagnostics. Enabling resets totals; disabling preserves them.
+    // Compilation includes weights and bridge_compile; these fields must not be added together.
+    static void set_profiling(bool enabled);
+    static Profile profile();
     FusedFFN(const FusedFFN&) = delete;
     FusedFFN& operator=(const FusedFFN&) = delete;
 private:

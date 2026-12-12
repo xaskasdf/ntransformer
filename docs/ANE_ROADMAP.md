@@ -17,15 +17,17 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
   para comparar contra tiles ANE incompletos. Contadores de llamadas y tokens.
 - Compilación diferida hasta el primer prefill elegible, con un único intento
   por capa. Reutilización y fallback Q4_K_M comprobados sin recompilar por solicitud.
+- Perfilado opcional por fases dentro de FFN. La transposición de salida por
+  bloques reduce su coste CPU; mediciones guardadas con y sin perfilado.
 
 Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
 ## Trabajo pendiente y evidencia necesaria
 
-1. **Coste y selección de backend.** Separar conversión/copia/evaluación de ANE
-   y sincronización Metal. Medir prompts cortos y largos, varias capas y memoria
-   máxima. Calibrar el uso de
-   tiles casi llenos (31/63 tokens todavía favorecen la ruta anterior en M3).
+1. **Coste y selección de backend.** Completar el perfil interno con la espera
+   de Metal y memoria máxima. Recalibrar tiles casi llenos tras la mejora de la
+   transposición: el barrido previo de 28–31/60–63 tokens ya no basta para fijar
+   umbrales. Medir prompts cortos y largos, varias capas y memoria máxima.
    Adoptar umbrales de selección solo con comparaciones reproducibles;
    una política automática debe comprobar que la ruta elegida realmente ejecuta.
 2. **Amortización del dispatch.** Comparar tiles mayores y otras fusiones lineales
