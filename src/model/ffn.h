@@ -59,6 +59,7 @@ private:
 #ifdef NT_ANE
     std::shared_ptr<ane::FusedFFN> ane_ffn_;
     bool ane_partial_tiles_ = false;
+    bool ane_pending_ = false; // One compilation attempt on the first eligible prefill.
 #endif
     DType gate_dtype_, up_dtype_, down_dtype_;
 

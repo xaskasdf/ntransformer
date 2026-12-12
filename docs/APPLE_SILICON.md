@@ -15,11 +15,13 @@ cmake -S . -B build/apple -DUSE_METAL=ON -DUSE_ANE=ON \
 cmake --build build/apple -j4
 ctest --test-dir build/apple --output-on-failure
 NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
+NT_TEST_Q4_MODEL=/path/to/llama-3.2-1b-instruct-q4_k_m.gguf \
   ctest --test-dir build/apple --output-on-failure
 ```
 
 `USE_ANE=OFF` elimina la dependencia del puente privado. Los tests de modelo
-requieren pesos externos; sin `NT_TEST_MODEL` devuelven SKIP (77).
+requieren pesos externos; sin `NT_TEST_MODEL` devuelven SKIP (77). La prueba de
+fallback usa `NT_TEST_Q4_MODEL` y también se omite si esa variable no está definida.
 Usar Debug para mantener las assertions de los tests históricos.
 
 ## Inferencia
@@ -57,7 +59,9 @@ Metal. Los formatos de kernels no soportados fallan explícitamente.
 `src/ane/ffn.mm` ejecuta gate y up en un programa MIL y concatena sus salidas.
 La inferencia calcula SiLU, el producto y down en Metal FP32. Los modos Gated y
 Full quedan disponibles para experimentos, pero no son la ruta del modelo.
-Compila una vez por capa residente y reutiliza el handle. Empaqueta FP16 en `[1,C,1,32]`, procesa
+Compila una vez por capa residente, en el primer prefill elegible, y reutiliza el
+handle. Cargar el modelo, hacer decode o atender únicamente prompts cortos no
+compila programas ANE. Empaqueta FP16 en `[1,C,1,32]`, procesa
 tiles de 32 tokens y devuelve FP32 en orden token-major. En la política predeterminada,
 gate/up del prefijo completo van a ANE y los de la cola a Metal; los destinos separados
 evitan una copia adicional para unir ambas partes. `NT_ANE_PARTIAL_TILES=1` conserva
@@ -312,10 +316,10 @@ comparaciones anteriores fuerzan `NT_ANE_PARTIAL_TILES=1` para seguir cubriendo
 la ruta ANE completa. Debug y Release pasan **11/11** tests cada uno; Metal sin
 ANE pasa **3/3** con Q4_K_M.
 
-La compilación todavía se hace al cargar las capas, incluso si el primer prompt
-es corto: con 16 capas tomó aproximadamente 2,8–2,9 segundos frente a 0,2 segundos
+En `4d0dfd1`, la compilación se hacía al cargar las capas, incluso si el primer prompt
+era corto: con 16 capas tomó aproximadamente 2,8–2,9 segundos frente a 0,2 segundos
 con Metal. Las medianas anteriores excluyen ese coste. Compilación diferida,
-calibración y perfilado por fase siguen pendientes.
+calibración y perfilado por fase quedaron como siguientes pasos.
 
 [Datos de rendimiento y precisión](benchmarks/apple-m3-2026-12-12/prefill-policy.json).
 
@@ -329,4 +333,46 @@ NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
 # Validar selección, cola Metal y continuación por KV cache.
 NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
   build/apple/src/metal/test_metal_inference --ane-policy 16
+```
+
+### Compilación diferida y coste de la primera llamada (2026-12-12)
+
+La carga ahora guarda la intención de usar ANE, pero no compila. El primer prefill
+elegible sincroniza Metal y compila con los pesos residentes de la capa. Se hace
+un único intento: si el formato o tamaño no se admite, o la compilación falla,
+las siguientes solicitudes continúan en Metal sin repetirlo. El streaming cancela
+tanto el programa como la compilación pendiente al cambiar los pesos.
+
+El benchmark separa `load_ms`, `first_prefill_ms`, `second_prefill_ms` y las muestras
+posteriores. `cold_total_ms` suma carga y primera llamada; excluye inicialización
+del dispositivo y tokenización. La primera llamada incluye compilación diferida
+y preparación inicial de pipelines Metal. Cada caso usa un proceso nuevo, pero
+no se vacían las cachés del sistema ni del driver.
+
+M3, Llama 3.2 1B Q8_0, Release, 16 capas configuradas y política por bloques:
+
+| Tokens | Carga (ms) | Primer prefill (ms) | Mediana posterior (ms) | Intentos de compilación |
+|---:|---:|---:|---:|---:|
+| 7 | 170,268 | 68,397 | 47,883 | 0 |
+| 32 | 165,878 | 3101,542 | 188,818 | 16 |
+| 128 | 166,599 | 3567,987 | 749,162 | 16 |
+
+En el caso corto ya no se paga la carga de 2,8–2,9 segundos de la revisión anterior.
+Con prompts largos, el coste se traslada al primer prefill, no desaparece. La
+ganancia de las llamadas posteriores requiere reutilizar el modelo; estos tiempos
+no justifican prometer menor latencia para una única solicitud larga en un proceso
+nuevo. [Datos completos, incluyendo Metal](benchmarks/apple-m3-2026-12-12/lazy-compilation.json).
+
+Los tests comprueban cero intentos durante la carga y, con la política predeterminada,
+durante prompts cortos y decode;
+un único intento por capa al llegar el primer prefill elegible; reutilización sin
+recompilar; y ausencia de compilación durante streaming aun con ANE solicitado.
+El nuevo `test_ane_fallback` utiliza Q4_K_M: sus 24 comparaciones son exactamente
+iguales a Metal y no vuelve a intentar compilar después del primer rechazo.
+Con ambos modelos definidos, Debug y Release pasan **12/12** tests cada uno;
+Metal sin ANE conserva **3/3**.
+
+```bash
+NT_TEST_Q4_MODEL=/path/to/llama-3.2-1b-instruct-q4_k_m.gguf \
+  build/apple/src/metal/test_metal_inference --ane-fallback 16
 ```

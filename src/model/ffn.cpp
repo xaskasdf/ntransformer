@@ -23,13 +23,7 @@ void FFN::init(
     const char* partial = std::getenv("NT_ANE_PARTIAL_TILES");
     ane_partial_tiles_ = partial && std::strcmp(partial, "1") == 0;
     const char* limit = std::getenv("NT_ANE_LAYERS");
-    if (limit && layer_idx >= 0 && layer_idx < std::atoi(limit)) {
-        CUDADevice::instance().synchronize();
-        ane_ffn_ = ane::FusedFFN::create(w_gate.data(), w_up.data(), w_down.data(),
-            w_gate.dtype(), w_up.dtype(), w_down.dtype(), hidden_size_, intermediate_size_,
-            ane::FusedFFN::Output::Projections);
-        fprintf(stderr, "ANE FFN layer %d: %s\n", layer_idx, ane_ffn_ ? "compiled (prefill only)" : "Metal fallback");
-    }
+    ane_pending_ = limit && layer_idx >= 0 && layer_idx < std::atoi(limit);
 #endif
     gate_dtype_ = w_gate.dtype();
     up_dtype_   = w_up.dtype();
@@ -47,6 +41,10 @@ void FFN::init(
 }
 
 void FFN::init_streaming(const ModelConfig& config, int layer_idx) {
+#ifdef NT_ANE
+    ane_ffn_.reset();
+    ane_pending_ = false;
+#endif
     hidden_size_       = config.hidden_size;
     intermediate_size_ = config.intermediate_size;
     layer_idx_         = layer_idx;
@@ -76,6 +74,7 @@ void FFN::set_weights(const void* gate, const void* up, const void* down,
                       DType gate_dt, DType up_dt, DType down_dt) {
 #ifdef NT_ANE
     ane_ffn_.reset(); // streamed weights can change at the same address
+    ane_pending_ = false;
 #endif
     delta_mode_ = false;  // Explicit weights disable delta mode
     gate_dtype_ = gate_dt;
@@ -116,11 +115,18 @@ void FFN::forward(
 #ifdef NT_ANE
     const int ane_tokens = ane_partial_tiles_ ? seq_len
         : (seq_len / ane::FusedFFN::tile_tokens) * ane::FusedFFN::tile_tokens;
-    if (ane_ffn_ && !delta_mode_ && seq_len > 1 && ane_tokens > 0) {
+    if ((ane_pending_ || ane_ffn_) && !delta_mode_ && seq_len > 1 && ane_tokens > 0) {
         CUDADevice::instance().synchronize();
+        if (ane_pending_) {
+            ane_pending_ = false; // Failed/unsupported compilations must not repeat on every request.
+            ane_ffn_ = ane::FusedFFN::create(w_gate_.data(), w_up_.data(), w_down_.data(),
+                gate_dtype_, up_dtype_, down_dtype_, hidden_size_, intermediate_size_,
+                ane::FusedFFN::Output::Projections);
+            fprintf(stderr, "ANE FFN layer %d: %s\n", layer_idx_, ane_ffn_ ? "compiled (prefill only)" : "Metal fallback");
+        }
         // The native ANE sigmoid/SiLU path contributes substantially more error
         // than the projections on M3. Keep the nonlinear operations in FP32.
-        if (ane_ffn_->forward_projections(gate_buf, up_buf, input, ane_tokens)) {
+        if (ane_ffn_ && ane_ffn_->forward_projections(gate_buf, up_buf, input, ane_tokens)) {
             // Avoid dispatching an almost-empty ANE tile. The tail joins the
             // same Metal command batch as SiLU/down, with no extra CPU copy.
             int tail = seq_len - ane_tokens;
@@ -134,8 +140,10 @@ void FFN::forward(
             cuda::launch_gemm(output, w_down_.data(), gate_buf, seq_len, hidden_size_, intermediate_size_, down_dtype_, stream);
             return;
         }
-        fprintf(stderr, "ANE FFN evaluation failed; disabling layer %d\n", layer_idx_);
-        ane_ffn_.reset();
+        if (ane_ffn_) {
+            fprintf(stderr, "ANE FFN evaluation failed; disabling layer %d\n", layer_idx_);
+            ane_ffn_.reset();
+        }
     }
 #endif
 

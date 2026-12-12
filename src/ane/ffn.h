@@ -23,6 +23,7 @@ public:
     bool forward_projections(float* gate, float* up, const float* input, int tokens);
     static size_t evaluation_count();
     static size_t evaluated_token_count(); // Successful calls, excluding padded tile positions.
+    static size_t compilation_attempt_count(); // Includes unsupported/rejected programs.
     FusedFFN(const FusedFFN&) = delete;
     FusedFFN& operator=(const FusedFFN&) = delete;
 private:

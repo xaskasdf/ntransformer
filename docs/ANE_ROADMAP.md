@@ -15,6 +15,8 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
 - Benchmark de modelo con sincronización, calentamiento y carga separada.
 - Política de bloques completos ANE y cola Metal validada en M3; opción explícita
   para comparar contra tiles ANE incompletos. Contadores de llamadas y tokens.
+- Compilación diferida hasta el primer prefill elegible, con un único intento
+  por capa. Reutilización y fallback Q4_K_M comprobados sin recompilar por solicitud.
 
 Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
@@ -22,7 +24,7 @@ Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
 1. **Coste y selección de backend.** Separar conversión/copia/evaluación de ANE
    y sincronización Metal. Medir prompts cortos y largos, varias capas y memoria
-   máxima. Evitar compilación anticipada en sesiones cortas. Calibrar el uso de
+   máxima. Calibrar el uso de
    tiles casi llenos (31/63 tokens todavía favorecen la ruta anterior en M3).
    Adoptar umbrales de selección solo con comparaciones reproducibles;
    una política automática debe comprobar que la ruta elegida realmente ejecuta.

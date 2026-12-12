@@ -13,6 +13,7 @@ constexpr int spatial = FusedFFN::tile_tokens; // 64-byte rows: no compact singl
 std::recursive_mutex runtime_mutex;
 size_t evaluations = 0;
 size_t evaluated_tokens = 0;
+size_t compilation_attempts = 0;
 float half_value(uint16_t bits) {
     __fp16 value;
     std::memcpy(&value, &bits, sizeof(value));
@@ -61,10 +62,15 @@ size_t FusedFFN::evaluated_token_count() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     return evaluated_tokens;
 }
+size_t FusedFFN::compilation_attempt_count() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    return compilation_attempts;
+}
 std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, const void* down,
     DType gt, DType ut, DType dt, int hidden, int intermediate, Output output) {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     const bool fuse_down = output == Output::Full;
+    ++compilation_attempts;
     // Bound compilation memory and avoid the historical per-process compile exhaustion.
     if (hidden <= 0 || intermediate <= 0 || hidden % 32 || intermediate % 32 ||
         size_t(hidden) * intermediate > (128ULL << 20) / 6 ||
