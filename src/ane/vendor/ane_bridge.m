@@ -207,15 +207,19 @@ ANEKernelHandle *ane_bridge_compile_multi_weights(
         NSMutableArray *wIns = [NSMutableArray arrayWithCapacity:n_inputs];
         NSMutableArray *iIdx = [NSMutableArray arrayWithCapacity:n_inputs];
         for (int i = 0; i < n_inputs; i++) {
-            [wIns addObject:((id(*)(Class,SEL,IOSurfaceRef))objc_msgSend)(
-                g_ANEIO, @selector(objectWithIOSurface:), k->ioInputs[i])];
+            id wrapper = ((id(*)(Class,SEL,IOSurfaceRef))objc_msgSend)(
+                g_ANEIO, @selector(objectWithIOSurface:), k->ioInputs[i]);
+            if (!wrapper) { ane_bridge_free(k); return NULL; }
+            [wIns addObject:wrapper];
             [iIdx addObject:@(i)];
         }
         NSMutableArray *wOuts = [NSMutableArray arrayWithCapacity:n_outputs];
         NSMutableArray *oIdx = [NSMutableArray arrayWithCapacity:n_outputs];
         for (int i = 0; i < n_outputs; i++) {
-            [wOuts addObject:((id(*)(Class,SEL,IOSurfaceRef))objc_msgSend)(
-                g_ANEIO, @selector(objectWithIOSurface:), k->ioOutputs[i])];
+            id wrapper = ((id(*)(Class,SEL,IOSurfaceRef))objc_msgSend)(
+                g_ANEIO, @selector(objectWithIOSurface:), k->ioOutputs[i]);
+            if (!wrapper) { ane_bridge_free(k); return NULL; }
+            [wOuts addObject:wrapper];
             [oIdx addObject:@(i)];
         }
         k->request = ((id(*)(Class,SEL,id,id,id,id,id,id,id))objc_msgSend)(
@@ -250,7 +254,7 @@ ANEKernelHandle *ane_bridge_compile(const char *mil_text, size_t mil_len,
 
 bool ane_bridge_eval(ANEKernelHandle *kernel) {
     @autoreleasepool {
-        if (!kernel || !kernel->model) return false;
+        if (!kernel || !kernel->model || !kernel->request) return false;
         NSError *e = nil;
         return ((BOOL(*)(id,SEL,unsigned int,id,id,NSError**))objc_msgSend)(
             kernel->model, @selector(evaluateWithQoS:options:request:error:),
@@ -260,20 +264,29 @@ bool ane_bridge_eval(ANEKernelHandle *kernel) {
 
 bool ane_bridge_write_input(ANEKernelHandle *kernel, int idx,
                              const void *data, size_t bytes) {
-    if (!kernel || !data || idx < 0 || idx >= kernel->nInputs || bytes > kernel->inputBytes[idx]) return false;
-    IOSurfaceLock(kernel->ioInputs[idx], 0, NULL);
-    memcpy(IOSurfaceGetBaseAddress(kernel->ioInputs[idx]), data, bytes);
-    IOSurfaceUnlock(kernel->ioInputs[idx], 0, NULL);
-    return true;
+    if (!kernel || !data || idx < 0 || idx >= kernel->nInputs || !kernel->inputBytes ||
+        !kernel->ioInputs || bytes > kernel->inputBytes[idx]) return false;
+    IOSurfaceRef surface = kernel->ioInputs[idx];
+    if (!surface || bytes > IOSurfaceGetAllocSize(surface)) return false;
+    if (IOSurfaceLock(surface, 0, NULL) != kIOSurfaceSuccess) return false;
+    void *base = IOSurfaceGetBaseAddress(surface);
+    if (base) memcpy(base, data, bytes);
+    // Every successful lock is paired, including an unavailable base address.
+    kern_return_t result = IOSurfaceUnlock(surface, 0, NULL);
+    return base != NULL && result == kIOSurfaceSuccess;
 }
 
 bool ane_bridge_read_output(ANEKernelHandle *kernel, int idx,
                               void *data, size_t bytes) {
-    if (!kernel || !data || idx < 0 || idx >= kernel->nOutputs || bytes > kernel->outputBytes[idx]) return false;
-    IOSurfaceLock(kernel->ioOutputs[idx], kIOSurfaceLockReadOnly, NULL);
-    memcpy(data, IOSurfaceGetBaseAddress(kernel->ioOutputs[idx]), bytes);
-    IOSurfaceUnlock(kernel->ioOutputs[idx], kIOSurfaceLockReadOnly, NULL);
-    return true;
+    if (!kernel || !data || idx < 0 || idx >= kernel->nOutputs || !kernel->outputBytes ||
+        !kernel->ioOutputs || bytes > kernel->outputBytes[idx]) return false;
+    IOSurfaceRef surface = kernel->ioOutputs[idx];
+    if (!surface || bytes > IOSurfaceGetAllocSize(surface)) return false;
+    if (IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) != kIOSurfaceSuccess) return false;
+    const void *base = IOSurfaceGetBaseAddress(surface);
+    if (base) memcpy(data, base, bytes);
+    kern_return_t result = IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+    return base != NULL && result == kIOSurfaceSuccess;
 }
 
 void ane_bridge_free(ANEKernelHandle *kernel) {

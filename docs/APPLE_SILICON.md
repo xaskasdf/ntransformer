@@ -492,3 +492,31 @@ archivos temporales del puente siguen pendientes de auditoría.
 [Barrido, benchmarks y comparaciones numéricas](benchmarks/apple-m3-2026-12-12/automatic-policy.json).
 Estos datos corresponden a M3 y Llama 3.2 1B Q8_0; no prueban umbrales óptimos
 universales ni equivalencia de calidad para otros modelos.
+
+### Errores de transferencia del puente (2026-12-12)
+
+El puente comprueba ahora los resultados de bloqueo y desbloqueo de IOSurface,
+la dirección base y los límites de la asignación real. Antes ignoraba ambos
+códigos de retorno y podía informar éxito tras un error. Cada bloqueo exitoso
+se empareja con un desbloqueo, incluso si no hay dirección base. No se accede
+a memoria después de un bloqueo fallido. Esto respeta el contrato de acceso CPU
+de [IOSurfaceLock](https://developer.apple.com/documentation/iosurface/iosurfacelock(_:_:_:)).
+
+Una lectura puede haber copiado bytes antes de que falle el desbloqueo: el API
+C devuelve `false` y no promete conservar el destino. `FusedFFN` lee en su staging,
+descarta el resultado ante ese error y permite volver a Metal sin publicar una
+salida parcial. También se rechazan wrappers IOSurface nulos al crear la solicitud,
+y no se evalúan handles sin solicitud.
+
+`test_ane_bridge` usa IOSurfaces reales y una copia aislada del puente con llamadas
+de bloqueo/dirección/desbloqueo interceptadas solo en el test. Comprueba fallos de
+cada fase, ausencia de copias cuando corresponde, opciones de lectura, balance
+de bloqueos, límites y recuperación con la misma superficie. No añade controles
+de inyección al runtime de producción ni requiere un modelo o el compilador ANE.
+La suite numérica con ANE real sigue validando la integración normal. Esta prueba
+no simula fallos del compilador privado ni valida aún la propiedad de su directorio
+temporal; esa parte de la auditoría permanece abierta.
+
+En el M3, las suites Debug y Release pasan **15/15** tests cada una con ambos
+modelos Q8_0/Q4_K_M definidos, sin omisiones. El test de errores del puente no
+depende de assertions y también comprueba sus condiciones en Release.

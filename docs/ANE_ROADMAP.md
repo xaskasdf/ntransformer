@@ -23,6 +23,8 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
   bloques reduce su coste CPU; mediciones guardadas con y sin perfilado.
 - Tres ciclos de creación/liberación de programas idénticos conservan la ejecución
   del handle superviviente. Esto no valida la propiedad de archivos temporales.
+- Transferencias IOSurface propagan errores de bloqueo/desbloqueo y validan
+  dirección y capacidad; pruebas de fallos deterministas sin hooks de producción.
 
 Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
@@ -36,7 +38,7 @@ Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
    contra la ruta actual. Exigir pruebas en ambos lados de cada frontera de tile,
    entradas cambiantes, alias y errores tardíos. No llevar SiLU de nuevo a ANE
    sin resolver la pérdida de precisión ya medida.
-3. **Puente y vida útil.** Auditar errores de IOSurface, directorios temporales,
+3. **Puente y vida útil.** Ampliar la auditoría a errores del runtime y directorios temporales,
    modelos idénticos simultáneos y creación/destrucción repetida. Evaluar acceso
    compartido o e5rt con idénticos pesos/entradas y sincronización explícita;
    conservar la ruta estable cuando una alternativa no aporte ventaja verificable.

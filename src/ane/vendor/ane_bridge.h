@@ -50,11 +50,13 @@ ANEKernelHandle *ane_bridge_compile_multi_weights(
 // Returns true on success
 bool ane_bridge_eval(ANEKernelHandle *kernel);
 
-// Write data to kernel input tensor
+// Write data to kernel input tensor. False on invalid bounds or IOSurface failure.
 bool ane_bridge_write_input(ANEKernelHandle *kernel, int idx,
                              const void *data, size_t bytes);
 
-// Read data from kernel output tensor
+// Read data from kernel output tensor. False on invalid bounds or IOSurface failure.
+// On failure the destination may have been modified (e.g. unlock failed).
+// Callers must discard it; FusedFFN reads into staging before publishing results.
 bool ane_bridge_read_output(ANEKernelHandle *kernel, int idx,
                               void *data, size_t bytes);
 
