@@ -9,9 +9,10 @@
 
 namespace nt::ane {
 namespace {
-constexpr int spatial = 32; // 64-byte rows: do not assume compact single-token IOSurfaces
+constexpr int spatial = FusedFFN::tile_tokens; // 64-byte rows: no compact single-token IOSurfaces
 std::recursive_mutex runtime_mutex;
 size_t evaluations = 0;
+size_t evaluated_tokens = 0;
 float half_value(uint16_t bits) {
     __fp16 value;
     std::memcpy(&value, &bits, sizeof(value));
@@ -55,6 +56,10 @@ FusedFFN::~FusedFFN() {
 size_t FusedFFN::evaluation_count() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     return evaluations;
+}
+size_t FusedFFN::evaluated_token_count() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    return evaluated_tokens;
 }
 std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, const void* down,
     DType gt, DType ut, DType dt, int hidden, int intermediate, Output output) {
@@ -127,11 +132,22 @@ bool FusedFFN::forward(float* output, const float* input, int tokens) {
 bool FusedFFN::forward_projections(float* output, const float* input, int tokens) {
     return forward_impl(output, input, tokens, true);
 }
-bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool planar) {
+bool FusedFFN::forward_projections(float* gate, float* up, const float* input, int tokens) {
+    if (!up) return false;
+    return forward_impl(gate, input, tokens, true, up);
+}
+bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool planar, float* up) {
     if (!output || !input || tokens <= 0) return false;
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     auto& p = *impl_;
     if (planar && p.mode != Output::Projections) return false;
+    if (up) {
+        size_t bytes = size_t(tokens) * (p.outputs / 2) * sizeof(float);
+        uintptr_t gate_address = reinterpret_cast<uintptr_t>(output);
+        uintptr_t up_address = reinterpret_cast<uintptr_t>(up);
+        if ((gate_address <= up_address ? up_address - gate_address : gate_address - up_address) < bytes)
+            return false;
+    }
     // Stage the whole result: callers may alias input/output; failures must not partially overwrite input.
     // Keep one reusable allocation and unpack directly to the caller's required layout.
     p.result.resize(size_t(tokens) * p.outputs);
@@ -173,8 +189,15 @@ bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool 
             }
         }
     }
-    std::copy(p.result.begin(), p.result.end(), output);
+    if (up) {
+        auto middle = p.result.begin() + p.result.size() / 2;
+        std::copy(p.result.begin(), middle, output);
+        std::copy(middle, p.result.end(), up);
+    } else {
+        std::copy(p.result.begin(), p.result.end(), output);
+    }
     ++evaluations;
+    evaluated_tokens += tokens;
     return true;
 }
 }

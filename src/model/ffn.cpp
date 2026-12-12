@@ -2,6 +2,7 @@
 #include "../cuda/kernels.h"
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 #ifdef NT_ANE
 #include "core/device.h"
 #endif
@@ -19,6 +20,8 @@ void FFN::init(
 
 #ifdef NT_ANE
     ane_ffn_.reset();
+    const char* partial = std::getenv("NT_ANE_PARTIAL_TILES");
+    ane_partial_tiles_ = partial && std::strcmp(partial, "1") == 0;
     const char* limit = std::getenv("NT_ANE_LAYERS");
     if (limit && layer_idx >= 0 && layer_idx < std::atoi(limit)) {
         CUDADevice::instance().synchronize();
@@ -111,11 +114,22 @@ void FFN::forward(
     float* gate_buf = workspace_;
     float* up_buf = gate_buf + seq_len * intermediate_size_;
 #ifdef NT_ANE
-    if (ane_ffn_ && !delta_mode_ && seq_len > 1) {
+    const int ane_tokens = ane_partial_tiles_ ? seq_len
+        : (seq_len / ane::FusedFFN::tile_tokens) * ane::FusedFFN::tile_tokens;
+    if (ane_ffn_ && !delta_mode_ && seq_len > 1 && ane_tokens > 0) {
         CUDADevice::instance().synchronize();
         // The native ANE sigmoid/SiLU path contributes substantially more error
         // than the projections on M3. Keep the nonlinear operations in FP32.
-        if (ane_ffn_->forward_projections(gate_buf, input, seq_len)) {
+        if (ane_ffn_->forward_projections(gate_buf, up_buf, input, ane_tokens)) {
+            // Avoid dispatching an almost-empty ANE tile. The tail joins the
+            // same Metal command batch as SiLU/down, with no extra CPU copy.
+            int tail = seq_len - ane_tokens;
+            if (tail) {
+                const float* tail_input = input + size_t(ane_tokens) * hidden_size_;
+                size_t offset = size_t(ane_tokens) * intermediate_size_;
+                cuda::launch_gemm(gate_buf + offset, w_gate_.data(), tail_input, tail, intermediate_size_, hidden_size_, gate_dtype_, stream);
+                cuda::launch_gemm(up_buf + offset, w_up_.data(), tail_input, tail, intermediate_size_, hidden_size_, up_dtype_, stream);
+            }
             cuda::launch_silu_mul(gate_buf, gate_buf, up_buf, seq_len * intermediate_size_, stream);
             cuda::launch_gemm(output, w_down_.data(), gate_buf, seq_len, hidden_size_, intermediate_size_, down_dtype_, stream);
             return;

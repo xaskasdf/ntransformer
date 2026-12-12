@@ -13,9 +13,10 @@
 #ifdef NT_ANE
 // Reuse each loaded model across prompts, keeping compilation outside inference
 // and below the runtime's per-process compile limit even for all model layers.
-static std::vector<std::vector<float>> run_layers(const char* path, int layers) {
+static std::vector<std::vector<float>> run_layers(const char* path, int layers, bool partial = true) {
     std::string value = std::to_string(layers);
     setenv("NT_ANE_LAYERS", value.c_str(), 1);
+    setenv("NT_ANE_PARTIAL_TILES", partial ? "1" : "0", 1);
     auto& device = nt::CUDADevice::instance();
     if (!device.init()) return {};
     nt::Transformer model;
@@ -25,6 +26,7 @@ static std::vector<std::vector<float>> run_layers(const char* path, int layers) 
         std::vector<int> tokens(count);
         for (int i = 0; i < count; ++i) tokens[i] = 1 + (i * 7) % 100;
         size_t before = nt::ane::FusedFFN::evaluation_count();
+        size_t tokens_before = nt::ane::FusedFFN::evaluated_token_count();
         float* logits = model.forward(tokens.data(), count, 0);
         for (int step = 0; step <= 3; ++step) {
             if (step) {
@@ -33,9 +35,14 @@ static std::vector<std::vector<float>> run_layers(const char* path, int layers) 
             }
             results.emplace_back(model.config().vocab_size);
             nt_cuda_memcpy_d2h(results.back().data(), logits, results.back().size() * sizeof(float));
-            if (nt::ane::FusedFFN::evaluation_count() != before + size_t(layers)) {
+            size_t expected = partial || count >= 32 ? size_t(layers) : 0;
+            if (nt::ane::FusedFFN::evaluation_count() != before + expected) {
                 std::puts("FAIL: requested ANE layers did not execute, or decode executed ANE");
                 return {};
+            }
+            size_t expected_tokens = size_t(layers) * (partial ? count : count / 32 * 32);
+            if (nt::ane::FusedFFN::evaluated_token_count() != tokens_before + expected_tokens) {
+                std::puts("FAIL: incorrect number of tokens sent to ANE"); return {};
             }
         }
     }
@@ -46,6 +53,7 @@ static std::vector<std::vector<float>> run_layers(const char* path, int layers) 
 static std::vector<float> run(const char* path, bool streaming, bool sequential, bool ane,
     const char* prompt = nullptr, int continuation = 0) {
     setenv("NT_ANE_LAYERS", ane ? "1" : "0", 1);
+    setenv("NT_ANE_PARTIAL_TILES", "1", 1); // Force ANE even for short precision fixtures.
     auto& device = nt::CUDADevice::instance();
     if (!device.init()) return {};
     size_t free_before = device.free_vram();
@@ -101,11 +109,12 @@ int main(int argc, char** argv) {
     const char* path = std::getenv("NT_TEST_MODEL");
     if (!path) { std::puts("SKIP: set NT_TEST_MODEL to a small Llama GGUF"); return 77; }
 #ifdef NT_ANE
-    if (argc == 3 && std::string(argv[1]) == "--ane-layers") {
+    if (argc == 3 && (std::string(argv[1]) == "--ane-layers" || std::string(argv[1]) == "--ane-policy")) {
+        bool policy = std::string(argv[1]) == "--ane-policy";
         int layers = std::atoi(argv[2]);
         if (layers < 1 || layers > 32) return 1;
         auto reference = run_layers(path, 0);
-        auto actual = run_layers(path, layers);
+        auto actual = run_layers(path, layers, !policy);
         if (reference.empty() || actual.size() != reference.size()) return 1;
         bool passed = true;
         size_t index = 0;
@@ -113,6 +122,10 @@ int main(int argc, char** argv) {
             std::string label = "ANE layers=" + std::to_string(layers) + " tokens=" + std::to_string(count)
                 + " decode=" + std::to_string(step);
             passed = compare(label.c_str(), reference[index], actual[index], .005) && passed;
+            if (policy && count < 32 && reference[index] != actual[index]) {
+                std::puts("FAIL: short prefill bypass must match Metal exactly");
+                passed = false;
+            }
             ++index;
         }
         return passed ? 0 : 1;

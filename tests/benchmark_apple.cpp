@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 // Hardware benchmark, deliberately not a CTest: NT_TEST_MODEL selects a small
@@ -18,7 +19,7 @@ int main(int argc, char** argv) {
     int count = argc > 1 ? std::atoi(argv[1]) : 32;
     int repeats = argc > 2 ? std::atoi(argv[2]) : 9;
     if (!path || count < 2 || count > 512 || repeats < 3 || repeats > 100) {
-        std::puts("Usage: NT_TEST_MODEL=model.gguf NT_ANE_LAYERS=0|1 benchmark_apple [tokens:2..512] [repeats:3..100]");
+        std::puts("Usage: NT_TEST_MODEL=model.gguf NT_ANE_LAYERS=N benchmark_apple [tokens:2..512] [repeats:3..100]");
         return 1;
     }
     using Clock = std::chrono::steady_clock;
@@ -34,6 +35,7 @@ int main(int argc, char** argv) {
     std::vector<double> times;
 #ifdef NT_ANE
     size_t before = nt::ane::FusedFFN::evaluation_count();
+    size_t tokens_before = nt::ane::FusedFFN::evaluated_token_count();
 #endif
     float* logits = nullptr;
     for (int i = -2; i < repeats; ++i) {
@@ -47,17 +49,28 @@ int main(int argc, char** argv) {
     nt_cuda_memcpy_d2h(result.data(), logits, result.size() * sizeof(float));
     for (float value : result) if (!std::isfinite(value)) return 1;
     size_t evaluations = 0;
+    size_t evaluated_tokens = 0;
     const char* layers = std::getenv("NT_ANE_LAYERS");
     int requested = layers ? std::atoi(layers) : 0;
+    const char* partial_env = std::getenv("NT_ANE_PARTIAL_TILES");
+    bool partial = partial_env && std::strcmp(partial_env, "1") == 0;
+    int ane_tokens = requested > 0 ? (partial ? count : count / 32 * 32) : 0;
 #ifdef NT_ANE
     evaluations = nt::ane::FusedFFN::evaluation_count() - before;
+    evaluated_tokens = nt::ane::FusedFFN::evaluated_token_count() - tokens_before;
+#else
+    if (requested > 0) { std::puts("FAIL: benchmark was built without ANE"); return 1; }
 #endif
-    if (requested > 0 && evaluations != size_t(requested) * (repeats + 2)) {
-        std::puts("FAIL: requested ANE layers did not execute every prefill");
+    size_t expected = ane_tokens > 0 ? size_t(requested) * (repeats + 2) : 0;
+    if (evaluations != expected) {
+        std::puts("FAIL: ANE execution count does not match the selected prefill policy");
         return 1;
     }
+    if (evaluated_tokens != size_t(ane_tokens) * requested * (repeats + 2)) {
+        std::puts("FAIL: ANE token count does not match the selected prefill policy"); return 1;
+    }
     std::sort(times.begin(), times.end());
-    std::printf("BENCH tokens=%d layers=%d repeats=%d load_ms=%.3f min_ms=%.3f median_ms=%.3f p90_ms=%.3f ane_evaluations=%zu\n",
+    std::printf("BENCH tokens=%d layers=%d repeats=%d load_ms=%.3f min_ms=%.3f median_ms=%.3f p90_ms=%.3f ane_evaluations=%zu ane_tokens=%d partial_tiles=%d\n",
         count, requested, repeats, load_ms, times.front(), times[times.size() / 2],
-        times[size_t(std::ceil(.9 * times.size())) - 1], evaluations);
+        times[size_t(std::ceil(.9 * times.size())) - 1], evaluations, ane_tokens, int(partial));
 }

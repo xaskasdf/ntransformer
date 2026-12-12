@@ -13,6 +13,8 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
 - Escala de entrada 16 con protección de rango; 120 comparaciones multicapa
   pasan el criterio numérico en M3, Llama 3.2 1B Q8_0.
 - Benchmark de modelo con sincronización, calentamiento y carga separada.
+- Política de bloques completos ANE y cola Metal validada en M3; opción explícita
+  para comparar contra tiles ANE incompletos. Contadores de llamadas y tokens.
 
 Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
@@ -20,7 +22,9 @@ Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
 1. **Coste y selección de backend.** Separar conversión/copia/evaluación de ANE
    y sincronización Metal. Medir prompts cortos y largos, varias capas y memoria
-   máxima. Adoptar umbrales de selección solo con comparaciones reproducibles;
+   máxima. Evitar compilación anticipada en sesiones cortas. Calibrar el uso de
+   tiles casi llenos (31/63 tokens todavía favorecen la ruta anterior en M3).
+   Adoptar umbrales de selección solo con comparaciones reproducibles;
    una política automática debe comprobar que la ruta elegida realmente ejecuta.
 2. **Amortización del dispatch.** Comparar tiles mayores y otras fusiones lineales
    contra la ruta actual. Exigir pruebas en ambos lados de cada frontera de tile,

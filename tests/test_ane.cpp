@@ -63,6 +63,18 @@ int main() {
         std::vector<float> planar(values.size());
         std::copy(original.begin(), original.end(), planar.begin());
         if (!pair->forward_projections(planar.data(), planar.data(), count)) return 1;
+        const size_t half = size_t(count) * intermediate;
+        std::vector<float> split_output(values.size() + 17, 123.f);
+        std::copy(original.begin(), original.end(), split_output.begin());
+        if (!pair->forward_projections(split_output.data(), split_output.data() + half + 17,
+            split_output.data(), count)) return 1;
+        for (size_t i = 0; i < half; ++i) {
+            if (split_output[i] != planar[i] || split_output[half + 17 + i] != planar[half + i]) return 1;
+        }
+        for (size_t i = half; i < half + 17; ++i) if (split_output[i] != 123.f) return 1;
+        auto saved_split = split_output;
+        if (pair->forward_projections(split_output.data(), split_output.data() + 1, original.data(), count) ||
+            split_output != saved_split) return 1;
         double error2 = 0, reference2 = 0;
         for (int t = 0; t < count; ++t) for (int c = 0; c < 2 * intermediate; ++c) {
             const auto& weights = c < intermediate ? gate : up;
@@ -82,13 +94,14 @@ int main() {
     }
     // Fail on a later tile after successful evaluations: neither output layout
     // may publish a partial result, including when input aliases the output.
-    for (bool planar : {false, true}) {
+    for (int layout : {0, 1, 2}) {
         std::vector<float> values(65 * 2 * intermediate, 1.f);
         values[64 * hidden] = std::numeric_limits<float>::infinity();
         auto saved = values;
         size_t before = nt::ane::FusedFFN::evaluation_count();
-        bool ok = planar ? pair->forward_projections(values.data(), values.data(), 65)
-                         : pair->forward(values.data(), values.data(), 65);
+        bool ok = layout == 2 ? pair->forward_projections(values.data(), values.data() + 65 * intermediate, values.data(), 65)
+            : layout == 1 ? pair->forward_projections(values.data(), values.data(), 65)
+                          : pair->forward(values.data(), values.data(), 65);
         if (ok || values != saved || nt::ane::FusedFFN::evaluation_count() != before) return 1;
         values[64 * hidden] = 1.f;
         if (!pair->forward_projections(values.data(), values.data(), 65)) return 1;

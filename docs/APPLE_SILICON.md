@@ -31,6 +31,11 @@ NT_ANE_LAYERS=1 build/apple/ntransformer \
   -m /path/to/llama-3.2-1b-instruct-q8_0.gguf -p 'Hello' -n 32 -t 0
 ```
 
+Con ANE habilitado, los prefills menores de 32 tokens usan Metal. Para comparar
+experimentalmente la ruta ANE también en prompts cortos, agregar
+`NT_ANE_PARTIAL_TILES=1`. La ruta predeterminada reserva ANE para bloques completos
+de 32 tokens y calcula los tokens sobrantes en Metal.
+
 Metal soporta las operaciones Llama y pesos F32, F16, Q8_0, Q4_0, Q4_K,
 Q5_K y Q6_K del backend recuperado. Prefill usa GEMM por lotes; las operaciones
 se agrupan en command buffers hasta una frontera de sincronización. Las copias
@@ -53,7 +58,10 @@ Metal. Los formatos de kernels no soportados fallan explícitamente.
 La inferencia calcula SiLU, el producto y down en Metal FP32. Los modos Gated y
 Full quedan disponibles para experimentos, pero no son la ruta del modelo.
 Compila una vez por capa residente y reutiliza el handle. Empaqueta FP16 en `[1,C,1,32]`, procesa
-tiles de hasta 32 tokens y devuelve FP32 en orden token-major. Decode permanece
+tiles de 32 tokens y devuelve FP32 en orden token-major. En la política predeterminada,
+gate/up del prefijo completo van a ANE y los de la cola a Metal; los destinos separados
+evitan una copia adicional para unir ambas partes. `NT_ANE_PARTIAL_TILES=1` conserva
+la ruta anterior, rellenando con ceros el último tile ANE incompleto. Decode permanece
 en Metal para no pagar un dispatch ANE por cada proyección/token.
 
 La conversión de pesos acepta F32/F16/Q8_0. Otros tipos, dimensiones no alineadas,
@@ -262,4 +270,63 @@ NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
 # Caso aislado, reutilizando el modelo en todos los prompts:
 NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
   build/apple/src/metal/test_metal_inference --ane-layers 16
+```
+
+### Selección por bloques completos (2026-12-12)
+
+La ruta anterior procesaba todos los tokens en ANE, rellenando el último tile.
+En M3, pasar de 32 a 33 tokens obligaba a evaluar otro tile casi vacío por capa.
+La política predeterminada ahora envía `floor(tokens / 32) * 32` tokens a ANE y
+calcula gate/up de la cola en Metal. SiLU/down siguen siendo una operación por
+lotes para toda la secuencia. No hay reordenamiento CPU adicional: el runtime
+acepta destinos gate/up separados, valida que no se solapen y conserva la
+publicación atómica de ambos resultados.
+
+Medianas de prefill completo, Release, 16 capas habilitadas, dos calentamientos
+y nueve muestras por caso:
+
+| Tokens | Metal (ms) | Política nueva (ms) | Tokens por capa enviados a ANE |
+|---:|---:|---:|---:|
+| 7 | 48,120 | 47,947 | 0 |
+| 24 | 149,748 | 149,722 | 0 |
+| 31 | 191,891 | 191,647 | 0 |
+| 32 | 197,708 | 189,721 | 32 |
+| 33 | 203,710 | 202,791 | 32 |
+| 48 | 294,225 | 291,971 | 32 |
+| 63 | 393,621 | 391,563 | 32 |
+| 65 | 406,216 | 392,056 | 64 |
+| 128 | 803,372 | 759,636 | 128 |
+
+En la medición anterior, 33/65 tokens con tiles incompletos tardaban
+247,776/455,319 ms. La política nueva evita esa penalización. Es conservadora:
+con 31/63 tokens, la ruta anterior era más rápida (187,376/374,969 ms), por lo
+que todavía hay margen para una política calibrada que admita tiles casi llenos.
+`NT_ANE_PARTIAL_TILES=1` permite conservar esa ruta para comparaciones. No se
+presenta este umbral como óptimo para todos los modelos o generaciones de Apple.
+
+Los contadores comprueban llamadas **y tokens** efectivos en ANE, excluyendo
+padding. Se añaden 48 comparaciones para la política con 1/16 capas: los casos
+cortos deben coincidir exactamente con Metal, los demás mantienen L2 < 0,005,
+coseno > 0,999 y top-1 idéntico. El peor L2 observado es 0,00277567. Las 120
+comparaciones anteriores fuerzan `NT_ANE_PARTIAL_TILES=1` para seguir cubriendo
+la ruta ANE completa. Debug y Release pasan **11/11** tests cada uno; Metal sin
+ANE pasa **3/3** con Q4_K_M.
+
+La compilación todavía se hace al cargar las capas, incluso si el primer prompt
+es corto: con 16 capas tomó aproximadamente 2,8–2,9 segundos frente a 0,2 segundos
+con Metal. Las medianas anteriores excluyen ese coste. Compilación diferida,
+calibración y perfilado por fase siguen pendientes.
+
+[Datos de rendimiento y precisión](benchmarks/apple-m3-2026-12-12/prefill-policy.json).
+
+```bash
+# Política normal: ANE solo para bloques completos.
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
+  build/apple-release/src/metal/benchmark_apple 33 9
+# Comparación explícita con el tile incompleto en ANE.
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
+  NT_ANE_PARTIAL_TILES=1 build/apple-release/src/metal/benchmark_apple 33 9
+# Validar selección, cola Metal y continuación por KV cache.
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
+  build/apple/src/metal/test_metal_inference --ane-policy 16
 ```

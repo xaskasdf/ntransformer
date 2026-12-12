@@ -1,0 +1,860 @@
+{
+  "date": "2026-12-12",
+  "hardware": "Apple M3, 16 GiB",
+  "os": "macOS 26.6",
+  "compiler": "AppleClang 21",
+  "model": "Llama 3.2 1B Instruct Q8_0",
+  "baseline": "1256038, all prefill tokens on ANE",
+  "policy": "Full 32-token blocks on ANE; remaining tokens on Metal; opt-in NT_ANE_LAYERS retained",
+  "performance": {
+    "build": "Release",
+    "warmups": 2,
+    "samples": 9,
+    "units": "milliseconds",
+    "baseline_cases": [
+      {
+        "tokens": 16,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 185.918,
+        "min_ms": 101.927,
+        "median_ms": 101.961,
+        "p90_ms": 102.001,
+        "ane_evaluations": 0
+      },
+      {
+        "tokens": 16,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2893.986,
+        "min_ms": 134.745,
+        "median_ms": 135.381,
+        "p90_ms": 136.43,
+        "ane_evaluations": 176
+      },
+      {
+        "tokens": 24,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 197.488,
+        "min_ms": 149.709,
+        "median_ms": 149.742,
+        "p90_ms": 149.792,
+        "ane_evaluations": 0
+      },
+      {
+        "tokens": 24,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2830.895,
+        "min_ms": 166.922,
+        "median_ms": 167.3,
+        "p90_ms": 167.664,
+        "ane_evaluations": 176
+      },
+      {
+        "tokens": 31,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 200.699,
+        "min_ms": 191.818,
+        "median_ms": 191.842,
+        "p90_ms": 191.873,
+        "ane_evaluations": 0
+      },
+      {
+        "tokens": 31,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2864.601,
+        "min_ms": 186.802,
+        "median_ms": 187.376,
+        "p90_ms": 187.847,
+        "ane_evaluations": 176
+      },
+      {
+        "tokens": 33,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 198.519,
+        "min_ms": 203.688,
+        "median_ms": 203.717,
+        "p90_ms": 203.742,
+        "ane_evaluations": 0
+      },
+      {
+        "tokens": 33,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2832.479,
+        "min_ms": 246.776,
+        "median_ms": 247.776,
+        "p90_ms": 248.516,
+        "ane_evaluations": 176
+      },
+      {
+        "tokens": 48,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 196.839,
+        "min_ms": 294.181,
+        "median_ms": 294.225,
+        "p90_ms": 294.263,
+        "ane_evaluations": 0
+      },
+      {
+        "tokens": 48,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2850.441,
+        "min_ms": 318.336,
+        "median_ms": 321.516,
+        "p90_ms": 322.434,
+        "ane_evaluations": 176
+      },
+      {
+        "tokens": 63,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 183.291,
+        "min_ms": 393.161,
+        "median_ms": 393.223,
+        "p90_ms": 393.338,
+        "ane_evaluations": 0
+      },
+      {
+        "tokens": 63,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2868.497,
+        "min_ms": 374.41,
+        "median_ms": 374.969,
+        "p90_ms": 377.531,
+        "ane_evaluations": 176
+      },
+      {
+        "tokens": 65,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 205.295,
+        "min_ms": 406.025,
+        "median_ms": 406.197,
+        "p90_ms": 406.315,
+        "ane_evaluations": 0
+      },
+      {
+        "tokens": 65,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2835.714,
+        "min_ms": 453.407,
+        "median_ms": 455.319,
+        "p90_ms": 456.919,
+        "ane_evaluations": 176
+      }
+    ],
+    "policy_cases": [
+      {
+        "tokens": 7,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 211.546,
+        "min_ms": 48.062,
+        "median_ms": 48.12,
+        "p90_ms": 48.269,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 7,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2898.21,
+        "min_ms": 47.906,
+        "median_ms": 47.947,
+        "p90_ms": 48.059,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 24,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 202.594,
+        "min_ms": 149.698,
+        "median_ms": 149.748,
+        "p90_ms": 149.85,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 24,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2856.475,
+        "min_ms": 149.672,
+        "median_ms": 149.722,
+        "p90_ms": 149.785,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 31,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 205.27,
+        "min_ms": 191.853,
+        "median_ms": 191.891,
+        "p90_ms": 191.921,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 31,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2843.293,
+        "min_ms": 191.598,
+        "median_ms": 191.647,
+        "p90_ms": 192.811,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 32,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 202.466,
+        "min_ms": 197.689,
+        "median_ms": 197.708,
+        "p90_ms": 197.755,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 32,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2826.524,
+        "min_ms": 189.334,
+        "median_ms": 189.721,
+        "p90_ms": 191.541,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 33,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 185.51,
+        "min_ms": 203.68,
+        "median_ms": 203.71,
+        "p90_ms": 203.788,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 33,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2825.044,
+        "min_ms": 202.216,
+        "median_ms": 202.791,
+        "p90_ms": 203.891,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 48,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 202.231,
+        "min_ms": 294.209,
+        "median_ms": 294.225,
+        "p90_ms": 294.257,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 48,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2800.767,
+        "min_ms": 289.934,
+        "median_ms": 291.971,
+        "p90_ms": 293.318,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 63,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 198.553,
+        "min_ms": 393.54,
+        "median_ms": 393.621,
+        "p90_ms": 393.795,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 63,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2794.517,
+        "min_ms": 390.016,
+        "median_ms": 391.563,
+        "p90_ms": 393.498,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 65,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 204.69,
+        "min_ms": 405.896,
+        "median_ms": 406.216,
+        "p90_ms": 406.41,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 65,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2845.918,
+        "min_ms": 391.123,
+        "median_ms": 392.056,
+        "p90_ms": 393.098,
+        "ane_evaluations": 176,
+        "ane_tokens": 64,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 128,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 201.861,
+        "min_ms": 803.226,
+        "median_ms": 803.372,
+        "p90_ms": 803.545,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0
+      },
+      {
+        "tokens": 128,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 2842.211,
+        "min_ms": 756.625,
+        "median_ms": 759.636,
+        "p90_ms": 760.89,
+        "ane_evaluations": 176,
+        "ane_tokens": 128,
+        "partial_tiles": 0
+      }
+    ]
+  },
+  "accuracy": {
+    "build": "Debug",
+    "cases": [
+      {
+        "layers": 1,
+        "tokens": 7,
+        "decode_steps": 0,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 198,
+        "top1_actual": 198
+      },
+      {
+        "layers": 1,
+        "tokens": 7,
+        "decode_steps": 1,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 323,
+        "top1_actual": 323
+      },
+      {
+        "layers": 1,
+        "tokens": 7,
+        "decode_steps": 2,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 1,
+        "tokens": 7,
+        "decode_steps": 3,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 578,
+        "top1_actual": 578
+      },
+      {
+        "layers": 1,
+        "tokens": 31,
+        "decode_steps": 0,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 1405,
+        "top1_actual": 1405
+      },
+      {
+        "layers": 1,
+        "tokens": 31,
+        "decode_steps": 1,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 323,
+        "top1_actual": 323
+      },
+      {
+        "layers": 1,
+        "tokens": 31,
+        "decode_steps": 2,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 1,
+        "tokens": 31,
+        "decode_steps": 3,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 32,
+        "top1_actual": 32
+      },
+      {
+        "layers": 1,
+        "tokens": 32,
+        "decode_steps": 0,
+        "relative_l2": 0.00122012,
+        "max_abs": 0.0127809,
+        "cosine": 0.999999,
+        "top1_reference": 92,
+        "top1_actual": 92
+      },
+      {
+        "layers": 1,
+        "tokens": 32,
+        "decode_steps": 1,
+        "relative_l2": 0.00129811,
+        "max_abs": 0.0102468,
+        "cosine": 0.999999,
+        "top1_reference": 64,
+        "top1_actual": 64
+      },
+      {
+        "layers": 1,
+        "tokens": 32,
+        "decode_steps": 2,
+        "relative_l2": 0.00142147,
+        "max_abs": 0.0121174,
+        "cosine": 0.999999,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 1,
+        "tokens": 32,
+        "decode_steps": 3,
+        "relative_l2": 0.00275494,
+        "max_abs": 0.0147085,
+        "cosine": 0.999996,
+        "top1_reference": 36,
+        "top1_actual": 36
+      },
+      {
+        "layers": 1,
+        "tokens": 33,
+        "decode_steps": 0,
+        "relative_l2": 0.000930207,
+        "max_abs": 0.011117,
+        "cosine": 1.0,
+        "top1_reference": 220,
+        "top1_actual": 220
+      },
+      {
+        "layers": 1,
+        "tokens": 33,
+        "decode_steps": 1,
+        "relative_l2": 0.00221233,
+        "max_abs": 0.0168028,
+        "cosine": 0.999998,
+        "top1_reference": 64,
+        "top1_actual": 64
+      },
+      {
+        "layers": 1,
+        "tokens": 33,
+        "decode_steps": 2,
+        "relative_l2": 0.000937139,
+        "max_abs": 0.00953656,
+        "cosine": 1.0,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 1,
+        "tokens": 33,
+        "decode_steps": 3,
+        "relative_l2": 0.00112655,
+        "max_abs": 0.0138416,
+        "cosine": 0.999999,
+        "top1_reference": 65,
+        "top1_actual": 65
+      },
+      {
+        "layers": 1,
+        "tokens": 65,
+        "decode_steps": 0,
+        "relative_l2": 0.00117497,
+        "max_abs": 0.0110551,
+        "cosine": 0.999999,
+        "top1_reference": 76,
+        "top1_actual": 76
+      },
+      {
+        "layers": 1,
+        "tokens": 65,
+        "decode_steps": 1,
+        "relative_l2": 0.000754041,
+        "max_abs": 0.00851679,
+        "cosine": 1.0,
+        "top1_reference": 220,
+        "top1_actual": 220
+      },
+      {
+        "layers": 1,
+        "tokens": 65,
+        "decode_steps": 2,
+        "relative_l2": 0.000779777,
+        "max_abs": 0.00845265,
+        "cosine": 1.0,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 1,
+        "tokens": 65,
+        "decode_steps": 3,
+        "relative_l2": 0.00140189,
+        "max_abs": 0.0218856,
+        "cosine": 0.999999,
+        "top1_reference": 578,
+        "top1_actual": 578
+      },
+      {
+        "layers": 1,
+        "tokens": 128,
+        "decode_steps": 0,
+        "relative_l2": 0.00129803,
+        "max_abs": 0.0101093,
+        "cosine": 0.999999,
+        "top1_reference": 64,
+        "top1_actual": 64
+      },
+      {
+        "layers": 1,
+        "tokens": 128,
+        "decode_steps": 1,
+        "relative_l2": 0.000919687,
+        "max_abs": 0.00986528,
+        "cosine": 1.0,
+        "top1_reference": 220,
+        "top1_actual": 220
+      },
+      {
+        "layers": 1,
+        "tokens": 128,
+        "decode_steps": 2,
+        "relative_l2": 0.00108995,
+        "max_abs": 0.0101466,
+        "cosine": 0.999999,
+        "top1_reference": 17,
+        "top1_actual": 17
+      },
+      {
+        "layers": 1,
+        "tokens": 128,
+        "decode_steps": 3,
+        "relative_l2": 0.00123284,
+        "max_abs": 0.0103974,
+        "cosine": 0.999999,
+        "top1_reference": 220,
+        "top1_actual": 220
+      },
+      {
+        "layers": 16,
+        "tokens": 7,
+        "decode_steps": 0,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 198,
+        "top1_actual": 198
+      },
+      {
+        "layers": 16,
+        "tokens": 7,
+        "decode_steps": 1,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 323,
+        "top1_actual": 323
+      },
+      {
+        "layers": 16,
+        "tokens": 7,
+        "decode_steps": 2,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 16,
+        "tokens": 7,
+        "decode_steps": 3,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 578,
+        "top1_actual": 578
+      },
+      {
+        "layers": 16,
+        "tokens": 31,
+        "decode_steps": 0,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 1405,
+        "top1_actual": 1405
+      },
+      {
+        "layers": 16,
+        "tokens": 31,
+        "decode_steps": 1,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 323,
+        "top1_actual": 323
+      },
+      {
+        "layers": 16,
+        "tokens": 31,
+        "decode_steps": 2,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 16,
+        "tokens": 31,
+        "decode_steps": 3,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "cosine": 1.0,
+        "top1_reference": 32,
+        "top1_actual": 32
+      },
+      {
+        "layers": 16,
+        "tokens": 32,
+        "decode_steps": 0,
+        "relative_l2": 0.00120943,
+        "max_abs": 0.0101888,
+        "cosine": 0.999999,
+        "top1_reference": 92,
+        "top1_actual": 92
+      },
+      {
+        "layers": 16,
+        "tokens": 32,
+        "decode_steps": 1,
+        "relative_l2": 0.0015404,
+        "max_abs": 0.00982976,
+        "cosine": 0.999999,
+        "top1_reference": 64,
+        "top1_actual": 64
+      },
+      {
+        "layers": 16,
+        "tokens": 32,
+        "decode_steps": 2,
+        "relative_l2": 0.0013481,
+        "max_abs": 0.011633,
+        "cosine": 0.999999,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 16,
+        "tokens": 32,
+        "decode_steps": 3,
+        "relative_l2": 0.00277567,
+        "max_abs": 0.0149255,
+        "cosine": 0.999996,
+        "top1_reference": 36,
+        "top1_actual": 36
+      },
+      {
+        "layers": 16,
+        "tokens": 33,
+        "decode_steps": 0,
+        "relative_l2": 0.000842657,
+        "max_abs": 0.00817722,
+        "cosine": 1.0,
+        "top1_reference": 220,
+        "top1_actual": 220
+      },
+      {
+        "layers": 16,
+        "tokens": 33,
+        "decode_steps": 1,
+        "relative_l2": 0.00187257,
+        "max_abs": 0.0191855,
+        "cosine": 0.999998,
+        "top1_reference": 64,
+        "top1_actual": 64
+      },
+      {
+        "layers": 16,
+        "tokens": 33,
+        "decode_steps": 2,
+        "relative_l2": 0.00125199,
+        "max_abs": 0.0120685,
+        "cosine": 0.999999,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 16,
+        "tokens": 33,
+        "decode_steps": 3,
+        "relative_l2": 0.00168361,
+        "max_abs": 0.0115762,
+        "cosine": 0.999999,
+        "top1_reference": 65,
+        "top1_actual": 65
+      },
+      {
+        "layers": 16,
+        "tokens": 65,
+        "decode_steps": 0,
+        "relative_l2": 0.00148556,
+        "max_abs": 0.0112863,
+        "cosine": 0.999999,
+        "top1_reference": 76,
+        "top1_actual": 76
+      },
+      {
+        "layers": 16,
+        "tokens": 65,
+        "decode_steps": 1,
+        "relative_l2": 0.000959132,
+        "max_abs": 0.0111709,
+        "cosine": 1.0,
+        "top1_reference": 220,
+        "top1_actual": 220
+      },
+      {
+        "layers": 16,
+        "tokens": 65,
+        "decode_steps": 2,
+        "relative_l2": 0.000918763,
+        "max_abs": 0.0097512,
+        "cosine": 1.0,
+        "top1_reference": 16,
+        "top1_actual": 16
+      },
+      {
+        "layers": 16,
+        "tokens": 65,
+        "decode_steps": 3,
+        "relative_l2": 0.00180818,
+        "max_abs": 0.0327415,
+        "cosine": 0.999998,
+        "top1_reference": 578,
+        "top1_actual": 578
+      },
+      {
+        "layers": 16,
+        "tokens": 128,
+        "decode_steps": 0,
+        "relative_l2": 0.00143553,
+        "max_abs": 0.0139532,
+        "cosine": 0.999999,
+        "top1_reference": 64,
+        "top1_actual": 64
+      },
+      {
+        "layers": 16,
+        "tokens": 128,
+        "decode_steps": 1,
+        "relative_l2": 0.000814306,
+        "max_abs": 0.00872135,
+        "cosine": 1.0,
+        "top1_reference": 220,
+        "top1_actual": 220
+      },
+      {
+        "layers": 16,
+        "tokens": 128,
+        "decode_steps": 2,
+        "relative_l2": 0.000998353,
+        "max_abs": 0.00959063,
+        "cosine": 1.0,
+        "top1_reference": 17,
+        "top1_actual": 17
+      },
+      {
+        "layers": 16,
+        "tokens": 128,
+        "decode_steps": 3,
+        "relative_l2": 0.00091207,
+        "max_abs": 0.00925922,
+        "cosine": 1.0,
+        "top1_reference": 220,
+        "top1_actual": 220
+      }
+    ]
+  }
+}
