@@ -58,7 +58,7 @@ private:
     Tensor w_gate_, w_up_, w_down_;
 #ifdef NT_ANE
     std::shared_ptr<ane::FusedFFN> ane_ffn_;
-    bool ane_partial_tiles_ = false;
+    ane::FusedFFN::PrefillPolicy ane_policy_ = ane::FusedFFN::PrefillPolicy::Automatic;
     bool ane_pending_ = false; // One compilation attempt on the first eligible prefill.
 #endif
     DType gate_dtype_, up_dtype_, down_dtype_;

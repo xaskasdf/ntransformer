@@ -131,6 +131,20 @@ int main() {
         }
     }
     std::puts("PASS: projection scaling input guard, output-overflow retry and atomic failure");
+    // Identical programs can share private-runtime cache identifiers. Releasing
+    // one handle must not invalidate another live handle or its next evaluation.
+    for (int iteration = 0; iteration < 3; ++iteration) {
+        auto twin = nt::ane::FusedFFN::create(gate.data(), gate.data(), nullptr,
+            nt::DType::F32, nt::DType::F32, nt::DType::F32, hidden, intermediate,
+            nt::ane::FusedFFN::Output::Projections);
+        if (!twin) return 1;
+        std::vector<float> input(33 * hidden, float(iteration + 1)), result(33 * 2 * intermediate);
+        if (!twin->forward_projections(result.data(), input.data(), 33)) return 1;
+        twin.reset();
+        if (!scaled->forward_projections(result.data(), input.data(), 33)) return 1;
+        for (float value : result) if (value != float(iteration + 1) * 8.f) return 1;
+    }
+    std::puts("PASS: identical programs survive sibling destruction and recompilation");
     auto profile = nt::ane::FusedFFN::profile();
     if (profile.tile_evaluations < nt::ane::FusedFFN::evaluation_count() ||
         profile.compilation_ms <= 0 || profile.weights_ms <= 0 || profile.bridge_compile_ms <= 0 ||

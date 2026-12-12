@@ -13,23 +13,25 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
 - Escala de entrada 16 con protección de rango; 120 comparaciones multicapa
   pasan el criterio numérico en M3, Llama 3.2 1B Q8_0.
 - Benchmark de modelo con sincronización, calentamiento y carga separada.
-- Política de bloques completos ANE y cola Metal validada en M3; opción explícita
-  para comparar contra tiles ANE incompletos. Contadores de llamadas y tokens.
+- Política automática calibrada en M3 tras optimizar la transposición: colas de
+  24–31 tokens y solicitudes de 28–31 con programa ya compilado. No compila para
+  solicitudes cortas aisladas. Opciones explícitas de bloques completos/todos los
+  tokens, con contadores de llamadas y tokens y 128 comparaciones adicionales.
 - Compilación diferida hasta el primer prefill elegible, con un único intento
   por capa. Reutilización y fallback Q4_K_M comprobados sin recompilar por solicitud.
 - Perfilado opcional por fases dentro de FFN. La transposición de salida por
   bloques reduce su coste CPU; mediciones guardadas con y sin perfilado.
+- Tres ciclos de creación/liberación de programas idénticos conservan la ejecución
+  del handle superviviente. Esto no valida la propiedad de archivos temporales.
 
 Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
 ## Trabajo pendiente y evidencia necesaria
 
 1. **Coste y selección de backend.** Completar el perfil interno con la espera
-   de Metal y memoria máxima. Recalibrar tiles casi llenos tras la mejora de la
-   transposición: el barrido previo de 28–31/60–63 tokens ya no basta para fijar
-   umbrales. Medir prompts cortos y largos, varias capas y memoria máxima.
-   Adoptar umbrales de selección solo con comparaciones reproducibles;
-   una política automática debe comprobar que la ruta elegida realmente ejecuta.
+   de Metal y memoria máxima. Ampliar la calibración automática a otros modelos,
+   formatos y generaciones de Apple; los umbrales actuales solo tienen evidencia
+   en M3/Q8_0. Medir contextos mayores y comprobar siempre la ejecución efectiva.
 2. **Amortización del dispatch.** Comparar tiles mayores y otras fusiones lineales
    contra la ruta actual. Exigir pruebas en ambos lados de cada frontera de tile,
    entradas cambiantes, alias y errores tardíos. No llevar SiLU de nuevo a ANE

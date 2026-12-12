@@ -11,11 +11,18 @@
 #include <string>
 
 #ifdef NT_ANE
+static std::vector<int> layer_token_counts(bool automatic) {
+    return automatic ? std::vector<int>{7, 24, 28, 31, 32, 23, 24, 27, 28, 31, 33, 55, 56, 63, 65, 128}
+                     : std::vector<int>{7, 31, 32, 33, 65, 128};
+}
+// Expected routing independently specifies cold requests, warmed requests and tails.
+static constexpr int automatic_tokens[] = {0, 0, 0, 0, 32, 0, 0, 0, 28, 31, 32, 32, 56, 63, 64, 128};
 // Reuse each loaded model across prompts and verify one-shot lazy compilation.
-static std::vector<std::vector<float>> run_layers(const char* path, int layers, bool partial = true, bool unsupported = false) {
+static std::vector<std::vector<float>> run_layers(const char* path, int layers, bool partial = true,
+    bool unsupported = false, bool automatic = false) {
     std::string value = std::to_string(layers);
     setenv("NT_ANE_LAYERS", value.c_str(), 1);
-    setenv("NT_ANE_PARTIAL_TILES", partial ? "1" : "0", 1);
+    setenv("NT_ANE_PARTIAL_TILES", automatic ? "auto" : partial ? "1" : "0", 1);
     auto& device = nt::CUDADevice::instance();
     if (!device.init()) return {};
     nt::Transformer model;
@@ -27,13 +34,15 @@ static std::vector<std::vector<float>> run_layers(const char* path, int layers, 
     }
     std::vector<std::vector<float>> results;
     bool eligible_seen = false;
-    for (int count : {7, 31, 32, 33, 65, 128}) {
+    size_t case_index = 0;
+    for (int count : layer_token_counts(automatic)) {
+        int selected = automatic ? automatic_tokens[case_index++] : partial ? count : count / 32 * 32;
         std::vector<int> tokens(count);
         for (int i = 0; i < count; ++i) tokens[i] = 1 + (i * 7) % 100;
         size_t before = nt::ane::FusedFFN::evaluation_count();
         size_t tokens_before = nt::ane::FusedFFN::evaluated_token_count();
         float* logits = model.forward(tokens.data(), count, 0);
-        eligible_seen = eligible_seen || partial || count >= 32;
+        eligible_seen = eligible_seen || selected > 0;
         for (int step = 0; step <= 3; ++step) {
             if (step) {
                 int token = 10 + step;
@@ -41,12 +50,12 @@ static std::vector<std::vector<float>> run_layers(const char* path, int layers, 
             }
             results.emplace_back(model.config().vocab_size);
             nt_cuda_memcpy_d2h(results.back().data(), logits, results.back().size() * sizeof(float));
-            size_t expected = !unsupported && (partial || count >= 32) ? size_t(layers) : 0;
+            size_t expected = !unsupported && selected > 0 ? size_t(layers) : 0;
             if (nt::ane::FusedFFN::evaluation_count() != before + expected) {
                 std::puts("FAIL: requested ANE layers did not execute, or decode executed ANE");
                 return {};
             }
-            size_t expected_tokens = unsupported ? 0 : size_t(layers) * (partial ? count : count / 32 * 32);
+            size_t expected_tokens = unsupported ? 0 : size_t(layers) * selected;
             if (nt::ane::FusedFFN::evaluated_token_count() != tokens_before + expected_tokens) {
                 std::puts("FAIL: incorrect number of tokens sent to ANE"); return {};
             }
@@ -118,23 +127,25 @@ static bool compare(const char* name, const std::vector<float>& ref, const std::
 }
 int main(int argc, char** argv) {
     bool fallback = argc == 3 && std::string(argv[1]) == "--ane-fallback";
+    bool automatic = argc == 3 && std::string(argv[1]) == "--ane-auto";
     const char* path = std::getenv(fallback ? "NT_TEST_Q4_MODEL" : "NT_TEST_MODEL");
     if (!path) { std::puts("SKIP: set NT_TEST_MODEL (Q8) or NT_TEST_Q4_MODEL (fallback test)"); return 77; }
 #ifdef NT_ANE
-    if (argc == 3 && (std::string(argv[1]) == "--ane-layers" || std::string(argv[1]) == "--ane-policy" || fallback)) {
-        bool policy = fallback || std::string(argv[1]) == "--ane-policy";
+    if (argc == 3 && (std::string(argv[1]) == "--ane-layers" || std::string(argv[1]) == "--ane-policy" || fallback || automatic)) {
+        bool policy = automatic || fallback || std::string(argv[1]) == "--ane-policy";
         int layers = std::atoi(argv[2]);
         if (layers < 1 || layers > 32) return 1;
-        auto reference = run_layers(path, 0);
-        auto actual = run_layers(path, layers, !policy, fallback);
+        auto reference = run_layers(path, 0, true, false, automatic);
+        auto actual = run_layers(path, layers, !policy, fallback, automatic);
         if (reference.empty() || actual.size() != reference.size()) return 1;
         bool passed = true;
         size_t index = 0;
-        for (int count : {7, 31, 32, 33, 65, 128}) for (int step = 0; step <= 3; ++step) {
+        for (int count : layer_token_counts(automatic)) for (int step = 0; step <= 3; ++step) {
             std::string label = "ANE layers=" + std::to_string(layers) + " tokens=" + std::to_string(count)
                 + " decode=" + std::to_string(step);
             passed = compare(label.c_str(), reference[index], actual[index], .005) && passed;
-            if ((fallback || (policy && count < 32)) && reference[index] != actual[index]) {
+            bool bypass = fallback || (automatic ? automatic_tokens[index / 4] == 0 : policy && count < 32);
+            if (bypass && reference[index] != actual[index]) {
                 std::puts("FAIL: Metal bypass/fallback must match Metal exactly");
                 passed = false;
             }

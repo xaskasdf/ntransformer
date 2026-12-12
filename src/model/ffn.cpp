@@ -20,8 +20,7 @@ void FFN::init(
 
 #ifdef NT_ANE
     ane_ffn_.reset();
-    const char* partial = std::getenv("NT_ANE_PARTIAL_TILES");
-    ane_partial_tiles_ = partial && std::strcmp(partial, "1") == 0;
+    ane_policy_ = ane::FusedFFN::prefill_policy();
     const char* limit = std::getenv("NT_ANE_LAYERS");
     ane_pending_ = limit && layer_idx >= 0 && layer_idx < std::atoi(limit);
 #endif
@@ -113,8 +112,7 @@ void FFN::forward(
     float* gate_buf = workspace_;
     float* up_buf = gate_buf + seq_len * intermediate_size_;
 #ifdef NT_ANE
-    const int ane_tokens = ane_partial_tiles_ ? seq_len
-        : (seq_len / ane::FusedFFN::tile_tokens) * ane::FusedFFN::tile_tokens;
+    const int ane_tokens = ane::FusedFFN::prefill_tokens(seq_len, ane_policy_, bool(ane_ffn_));
     if ((ane_pending_ || ane_ffn_) && !delta_mode_ && seq_len > 1 && ane_tokens > 0) {
         CUDADevice::instance().synchronize();
         if (ane_pending_) {

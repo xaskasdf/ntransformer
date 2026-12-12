@@ -10,6 +10,9 @@ namespace nt::ane {
 class FusedFFN {
 public:
     static constexpr int tile_tokens = 32;
+    enum class PrefillPolicy { Automatic, FullTiles, AllTiles };
+    static PrefillPolicy prefill_policy(); // Captures NT_ANE_PARTIAL_TILES: auto (default), 0, 1.
+    static int prefill_tokens(int tokens, PrefillPolicy policy, bool compiled);
     enum class Output { Full, Gated, Projections };
     static std::shared_ptr<FusedFFN> create(const void* gate, const void* up, const void* down,
         DType gate_type, DType up_type, DType down_type, int hidden, int intermediate,

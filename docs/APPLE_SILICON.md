@@ -33,10 +33,12 @@ NT_ANE_LAYERS=1 build/apple/ntransformer \
   -m /path/to/llama-3.2-1b-instruct-q8_0.gguf -p 'Hello' -n 32 -t 0
 ```
 
-Con ANE habilitado, los prefills menores de 32 tokens usan Metal. Para comparar
-experimentalmente la ruta ANE también en prompts cortos, agregar
-`NT_ANE_PARTIAL_TILES=1`. La ruta predeterminada reserva ANE para bloques completos
-de 32 tokens y calcula los tokens sobrantes en Metal.
+Con ANE habilitado, `NT_ANE_PARTIAL_TILES=auto` (también si no se define) selecciona
+bloques completos y colas de al menos 24 tokens para ANE. Un prompt menor de 32
+tokens no provoca compilación; con un programa ya compilado, los de 28–31 tokens
+también usan ANE. El resto se calcula en Metal. `NT_ANE_PARTIAL_TILES=0` conserva
+la política de bloques completos; `=1` fuerza todos los tokens de prefill a ANE.
+Decode permanece en Metal. Estos umbrales se calibraron en M3 con Llama 1B Q8_0.
 
 Metal soporta las operaciones Llama y pesos F32, F16, Q8_0, Q4_0, Q4_K,
 Q5_K y Q6_K del backend recuperado. Prefill usa GEMM por lotes; las operaciones
@@ -62,10 +64,10 @@ Full quedan disponibles para experimentos, pero no son la ruta del modelo.
 Compila una vez por capa residente, en el primer prefill elegible, y reutiliza el
 handle. Cargar el modelo, hacer decode o atender únicamente prompts cortos no
 compila programas ANE. Empaqueta FP16 en `[1,C,1,32]`, procesa
-tiles de 32 tokens y devuelve FP32 en orden token-major. En la política predeterminada,
-gate/up del prefijo completo van a ANE y los de la cola a Metal; los destinos separados
-evitan una copia adicional para unir ambas partes. `NT_ANE_PARTIAL_TILES=1` conserva
-la ruta anterior, rellenando con ceros el último tile ANE incompleto. Decode permanece
+tiles de 32 tokens y devuelve FP32 en orden token-major. Gate/up del prefijo seleccionado
+van a ANE y los de la cola restante a Metal; los destinos separados evitan una copia
+adicional para unir ambas partes. Un último tile ANE incompleto se rellena con ceros.
+Decode permanece
 en Metal para no pagar un dispatch ANE por cada proyección/token.
 
 La conversión de pesos acepta F32/F16/Q8_0. Otros tipos, dimensiones no alineadas,
@@ -90,7 +92,7 @@ eliminación de builders no usados y protección frente a overflow en blobs FP16
 Hardware: Apple M3, 16 GiB, macOS 26.6, AppleClang 21. Tests ejecutados sobre una
 copia separada del checkout previo del Mac.
 
-Resultado final: **4/4 tests pasan** con ANE habilitado y el modelo Q8_0;
+Resultado inicial: **4/4 tests pasan** con ANE habilitado y el modelo Q8_0;
 **3/3 pasan** con ANE deshabilitado y el modelo Q4_K_M. Ambos builds son Debug.
 La prueba de modelo también comprueba que su destrucción libere los buffers Metal.
 
@@ -280,7 +282,7 @@ NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
 
 La ruta anterior procesaba todos los tokens en ANE, rellenando el último tile.
 En M3, pasar de 32 a 33 tokens obligaba a evaluar otro tile casi vacío por capa.
-La política predeterminada ahora envía `floor(tokens / 32) * 32` tokens a ANE y
+La política introducida en `4d0dfd1` envía `floor(tokens / 32) * 32` tokens a ANE y
 calcula gate/up de la cola en Metal. SiLU/down siguen siendo una operación por
 lotes para toda la secuencia. No hay reordenamiento CPU adicional: el runtime
 acepta destinos gate/up separados, valida que no se solapen y conserva la
@@ -324,9 +326,9 @@ calibración y perfilado por fase quedaron como siguientes pasos.
 [Datos de rendimiento y precisión](benchmarks/apple-m3-2026-12-12/prefill-policy.json).
 
 ```bash
-# Política normal: ANE solo para bloques completos.
+# Comparación explícita: ANE solo para bloques completos.
 NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
-  build/apple-release/src/metal/benchmark_apple 33 9
+  NT_ANE_PARTIAL_TILES=0 build/apple-release/src/metal/benchmark_apple 33 9
 # Comparación explícita con el tile incompleto en ANE.
 NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
   NT_ANE_PARTIAL_TILES=1 build/apple-release/src/metal/benchmark_apple 33 9
@@ -424,8 +426,8 @@ También se midieron tiles casi llenos **antes** de esta optimización. Con 28/2
 tokens aislados no hubo una mejora estable al forzar ANE; con 31 sí. En cambio,
 con 60/61/62/63 tokens, llevar la cola casi llena a ANE fue más rápido que dejarla
 en Metal. El nuevo coste de transposición cambia ese cruce: hay que repetir la
-calibración antes de fijar una regla. La política predeterminada sigue usando
-bloques completos y la opción de forzar tiles parciales permanece disponible.
+calibración antes de fijar una regla. En `cb6200c` la política predeterminada seguía
+usando bloques completos; la recalibración posterior se describe a continuación.
 
 [Perfiles completos, comparación sin perfilado y barrido previo](benchmarks/apple-m3-2026-12-12/output-transpose-profile.json).
 
@@ -433,3 +435,60 @@ bloques completos y la opción de forzar tiles parciales permanece disponible.
 NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
   build/apple-release/src/metal/benchmark_apple 128 9 --profile
 ```
+
+### Política automática calibrada en M3 (2026-12-12)
+
+El nuevo barrido, posterior a la transposición por bloques, compara las políticas
+explícitas `0` y `1` con 16/20/24/28/31/48/52/56/60/63 tokens. Forzar ANE aún
+penaliza 16/20 tokens y el beneficio con 24 es pequeño. Con 28/31 mejora claramente;
+para colas después de un bloque completo, se adopta el umbral conservador de 24.
+
+La política automática predeterminada conserva los bloques completos, añade colas
+de 24–31 tokens y reutiliza programas ya compilados para solicitudes de 28–31.
+Nunca compila por una solicitud menor de 32 tokens. Los umbrales se aplican por
+capa; un fallo conserva el fallback Metal. `NT_ANE_LAYERS` sigue siendo optativo.
+`NT_ANE_PARTIAL_TILES=0` permite volver a bloques completos y `=1` fuerza todos
+los tokens de prefill; un valor desconocido se interpreta como `0`.
+
+Medianas Release, nueve muestras tras dos calentamientos, con un prefill previo
+de 32 tokens en **ambas** políticas para comparar programas ya preparados:
+
+| Capas ANE | Tokens | Bloques completos (ms) | Automática (ms) |
+|---:|---:|---:|---:|
+| 1 | 28 | 173,692 | 172,603 |
+| 1 | 56 | 343,269 | 342,099 |
+| 1 | 63 | 391,615 | 389,322 |
+| 16 | 28 | 173,703 | 160,573 |
+| 16 | 56 | 313,705 | 298,708 |
+| 16 | 63 | 361,904 | 324,532 |
+
+Con 16 capas son reducciones de 7,6%, 4,8% y 10,3% respecto de bloques completos.
+Con una capa, las diferencias menores al 1% no demuestran una mejora relevante.
+La preparación previa costó aproximadamente 2,9–3,0 s con 16 capas: no se oculta
+ni se recomienda provocarla para una única solicitud corta. El control de 28
+tokens sin preparación registró cero compilaciones y cero evaluaciones ANE.
+
+`--prime-ane` agrega explícitamente ese prefill previo de 32 tokens. El benchmark
+informa `prime_ms`, `primed` y `auto_policy`; `cold_total_ms` incluye carga,
+preparación y primer prefill objetivo. Los contadores de ejecución del benchmark
+excluyen la preparación, pero el perfil opcional incluye sus tiempos y tiles.
+
+```bash
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
+  NT_ANE_PARTIAL_TILES=auto build/apple-release/src/metal/benchmark_apple 28 9 --prime-ane
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf \
+  build/apple/src/metal/test_metal_inference --ane-auto 16
+```
+
+Debug y Release pasan **14/14** tests; Metal sin ANE, **3/3**. Se añaden 128
+comparaciones con 1/16 capas, alternando solicitudes cortas antes y después de
+compilar y cubriendo las fronteras 23/24 y 27/28. Los contadores verifican tokens
+efectivamente enviados a ANE y ausencia de recompilación/decode ANE. Se conservan
+L2 < 0,005, coseno > 0,999 y top-1 idéntico; peor L2: **0,00277567**. Los bypasses
+coinciden exactamente con Metal. También pasan tres ciclos de programas idénticos:
+destruir un handle permite seguir evaluando el otro. La propiedad y limpieza de
+archivos temporales del puente siguen pendientes de auditoría.
+
+[Barrido, benchmarks y comparaciones numéricas](benchmarks/apple-m3-2026-12-12/automatic-policy.json).
+Estos datos corresponden a M3 y Llama 3.2 1B Q8_0; no prueban umbrales óptimos
+universales ni equivalencia de calidad para otros modelos.

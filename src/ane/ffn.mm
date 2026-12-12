@@ -7,6 +7,7 @@
 #include <vector>
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 
 namespace nt::ane {
 namespace {
@@ -67,6 +68,22 @@ struct FusedFFN::Impl {
 FusedFFN::~FusedFFN() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     impl_.reset();
+}
+FusedFFN::PrefillPolicy FusedFFN::prefill_policy() {
+    const char* value = std::getenv("NT_ANE_PARTIAL_TILES");
+    if (!value || std::strcmp(value, "auto") == 0) return PrefillPolicy::Automatic;
+    return std::strcmp(value, "1") == 0 ? PrefillPolicy::AllTiles : PrefillPolicy::FullTiles;
+}
+int FusedFFN::prefill_tokens(int tokens, PrefillPolicy policy, bool compiled) {
+    if (tokens <= 1) return 0; // Decode never compiles or evaluates ANE.
+    if (policy == PrefillPolicy::AllTiles) return tokens;
+    const int full = tokens / tile_tokens * tile_tokens;
+    const int tail = tokens - full;
+    // M3 measurements after the blocked output transpose. Avoid compiling for
+    // a short request alone; reuse a live program when that cost is already paid.
+    if (policy == PrefillPolicy::Automatic &&
+        ((full > 0 && tail >= 24) || (compiled && full == 0 && tail >= 28))) return tokens;
+    return full;
 }
 size_t FusedFFN::evaluation_count() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
