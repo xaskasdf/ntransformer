@@ -10,15 +10,25 @@
 
 static std::vector<float> run(const char* path, bool streaming, bool sequential, bool ane) {
     setenv("NT_ANE_LAYERS", ane ? "1" : "0", 1);
-    nt::Transformer model;
-    if (!model.load(path, 64, streaming)) return {};
+    auto& device = nt::CUDADevice::instance();
+    if (!device.init()) return {};
+    size_t free_before = device.free_vram();
+    auto model = std::make_unique<nt::Transformer>();
+    if (!model->load(path, 64, streaming)) return {};
     const int tokens[] = {1, 7, 15, 19, 21, 35, 11};
     float* logits = nullptr;
     if (sequential) {
-        for (int i = 0; i < 7; ++i) logits = model.forward(tokens + i, 1, i);
-    } else logits = model.forward(tokens, 7, 0);
-    std::vector<float> result(model.config().vocab_size);
+        for (int i = 0; i < 7; ++i) logits = model->forward(tokens + i, 1, i);
+    } else logits = model->forward(tokens, 7, 0);
+    std::vector<float> result(model->config().vocab_size);
     nt_cuda_memcpy_d2h(result.data(), logits, result.size() * sizeof(float));
+    model.reset();
+    device.synchronize();
+    // Allow pipeline/runtime overhead, but catch autoreleased command buffers
+    // retaining a model's weights across destruction (previously >1 GiB/load).
+    if (device.free_vram() + (64ULL << 20) < free_before) {
+        std::puts("FAIL: Metal buffers retained after model destruction"); return {};
+    }
     return result;
 }
 static bool compare(const char* name, const std::vector<float>& ref, const std::vector<float>& actual, double tolerance) {

@@ -39,11 +39,11 @@ TOPS de un microbenchmark a tokens/s de un transformer con KV cache y sampling.
 
 Ver [build, l√≠mites y validaci√≥n local](../APPLE_SILICON.md).
 
-## PrecisiÛn: decisiÛn a partir de las pruebas
+## Precisi√≥n: decisi√≥n a partir de las pruebas
 
-La [guÌa numÈrica de ANE](https://ane-guide.readthedocs.io/en/latest/part-1-machine/03-numerics.html)
-distingue el redondeo de operandos/productos de la precisiÛn del acumulador y
-seÒala la sensibilidad de down-projection a cancelaciÛn. Esto motivÛ probar down
+La [gu√≠a num√©rica de ANE](https://ane-guide.readthedocs.io/en/latest/part-1-machine/03-numerics.html)
+distingue el redondeo de operandos/productos de la precisi√≥n del acumulador y
+se√±ala la sensibilidad de down-projection a cancelaci√≥n. Esto motiv√≥ probar down
 en Metal. En el fixture local redujo el error de logits de 4,14% a 2,55%, pero no
-lo eliminÛ. Esa reducciÛn no prueba por sÌ sola cu·l es la causa interna en M3.
-El backend queda optativo y aproximado; ver los criterios explÌcitos en el runbook.
+lo elimin√≥. Esa reducci√≥n no prueba por s√≠ sola cu√°l es la causa interna en M3.
+El backend queda optativo y aproximado; ver los criterios expl√≠citos en el runbook.

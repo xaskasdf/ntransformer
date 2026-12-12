@@ -77,33 +77,37 @@ eliminaci√≥n de builders no usados y protecci√≥n frente a overflow en blobs FP16
 Hardware: Apple M3, 16 GiB, macOS 26.6, AppleClang 21. Tests ejecutados sobre una
 copia separada del checkout previo del Mac.
 
+Resultado final: **4/4 tests pasan** con ANE habilitado y el modelo Q8_0;
+**3/3 pasan** con ANE deshabilitado y el modelo Q4_K_M. Ambos builds son Debug.
+La prueba de modelo tambi√©n comprueba que su destrucci√≥n libere los buffers Metal.
+
 - Tensores y GEMM: pruebas existentes en Debug.
 - `test_ane`: FFN contra referencia CPU, 35 tokens, tres entradas distintas,
   alias input/output y rechazo de valores no finitos sin alterar la salida.
   Error absoluto m√°ximo observado: 0,00138002.
 - `test_metal_inference`: logits de prefill por lotes frente a token a token,
   streaming forzado frente a residente, y primera FFN ANE frente a Metal.
-  El caso ANE exige una evaluaciÛn efectiva del programa; un fallback silencioso
+  El caso ANE exige una evaluaci√≥n efectiva del programa; un fallback silencioso
   no cuenta como validaci√≥n de hardware.
 
 Los smoke tests iniciales generaron texto con Llama 3.2 1B Q8_0, tanto con Metal
 como con `NT_ANE_LAYERS=1`. Sus tiempos cortos incluyen calentamiento y no son
 un benchmark comparativo.
 
-### PrecisiÛn observada y criterio de aceptaciÛn
+### Precisi√≥n observada y criterio de aceptaci√≥n
 
 En Llama 3.2 1B Q8_0, siete IDs fijos y contexto 64, Metal por lotes y streaming
-forzado coinciden exactamente con la ejecuciÛn token a token. La primera FFN
-hÌbrida ANE/Metal produce L2 relativo **0,0254559**, m·ximo absoluto **0,320749**,
-coseno **0,999681** y el mismo top-1 (**220**). Es una aproximaciÛn FP16,
-no paridad exacta ni una evaluaciÛn de calidad del modelo.
+forzado coinciden exactamente con la ejecuci√≥n token a token. La primera FFN
+h√≠brida ANE/Metal produce L2 relativo **0,0254559**, m√°ximo absoluto **0,320749**,
+coseno **0,999681** y el mismo top-1 (**220**). Es una aproximaci√≥n FP16,
+no paridad exacta ni una evaluaci√≥n de calidad del modelo.
 
-La variante con down tambiÈn en ANE dio L2 **0,041364**; conservar down en Metal
-reduce el error. El umbral inicial L2 de 0,02 fallÛ. Para el backend experimental
-se exige explÌcitamente L2 < 0,03, coseno > 0,999 y top-1 idÈntico en este fixture;
+La variante con down tambi√©n en ANE dio L2 **0,041364**; conservar down en Metal
+reduce el error. El umbral inicial L2 de 0,02 fall√≥. Para el backend experimental
+se exige expl√≠citamente L2 < 0,03, coseno > 0,999 y top-1 id√©ntico en este fixture;
 esto no demuestra equivalencia para otros prompts ni justifica activarlo por
 defecto. No se modificaron los criterios de Metal (L2 < 0,003). La causa completa
-del error ANE no quedÛ aislada: no se atribuye solo a underflow o acumulaciÛn.
+del error ANE no qued√≥ aislada: no se atribuye solo a underflow o acumulaci√≥n.
 
-Se corrigiÛ adem·s la retenciÛn de objetos autoreleased en los lÌmites C++/Metal:
+Se corrigi√≥ adem√°s la retenci√≥n de objetos autoreleased en los l√≠mites C++/Metal:
 tras cargas y destrucciones consecutivas, el presupuesto vuelve al nivel inicial.
