@@ -1,4 +1,5 @@
 #include "ane/ffn.h"
+#include "core/device.h"
 #include "ane/vendor/ane_bridge.h"
 #include <vector>
 #include <cmath>
@@ -9,6 +10,8 @@
 int main() {
     if (ane_bridge_init() != 0) { std::puts("SKIP: private ANE runtime unavailable"); return 77; }
     nt::ane::FusedFFN::set_profiling(true);
+    if (!nt::CUDADevice::instance().init()) return 1;
+    nt::ane::FusedFFN::synchronize_inputs();
     constexpr int hidden = 64, intermediate = 128, tokens = 35;
     std::vector<float> gate(hidden * intermediate), up(gate.size()), down(gate.size());
     for (size_t i = 0; i < gate.size(); ++i) {
@@ -146,15 +149,20 @@ int main() {
     }
     std::puts("PASS: identical programs survive sibling destruction and recompilation");
     auto profile = nt::ane::FusedFFN::profile();
+    if (profile.metal_waits != 1 || profile.metal_wait_ms <= 0) return 1;
     if (profile.tile_evaluations < nt::ane::FusedFFN::evaluation_count() ||
         profile.compilation_ms <= 0 || profile.weights_ms <= 0 || profile.bridge_compile_ms <= 0 ||
         profile.evaluate_ms <= 0 || profile.input_ms <= 0 || profile.output_ms <= 0) return 1;
     nt::ane::FusedFFN::set_profiling(false);
+    nt::ane::FusedFFN::synchronize_inputs();
+    if (nt::ane::FusedFFN::profile().metal_wait_ms != profile.metal_wait_ms ||
+        nt::ane::FusedFFN::profile().metal_waits != profile.metal_waits) return 1;
     std::vector<float> profile_input(hidden, 1.f), profile_output(2 * intermediate);
     if (!pair->forward_projections(profile_output.data(), profile_input.data(), 1) ||
         nt::ane::FusedFFN::profile().tile_evaluations != profile.tile_evaluations) return 1;
     nt::ane::FusedFFN::set_profiling(true);
     if (nt::ane::FusedFFN::profile().tile_evaluations || nt::ane::FusedFFN::profile().compilation_ms) return 1;
+    if (nt::ane::FusedFFN::profile().metal_waits || nt::ane::FusedFFN::profile().metal_wait_ms) return 1;
     nt::ane::FusedFFN::set_profiling(false);
     std::puts("PASS: optional profiling, stop and reset");
     return 0;

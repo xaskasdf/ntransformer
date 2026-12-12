@@ -21,6 +21,8 @@ no sustituyen latencia de modelo, precisión ni comportamiento correcto del fall
   por capa. Reutilización y fallback Q4_K_M comprobados sin recompilar por solicitud.
 - Perfilado opcional por fases dentro de FFN. La transposición de salida por
   bloques reduce su coste CPU; mediciones guardadas con y sin perfilado.
+- Perfil de la sincronización previa a ANE y diagnóstico optativo de huella física
+  actual/máxima del proceso, incluyendo carga, primer prefill y destrucción.
 - Tres ciclos de creación/liberación de programas idénticos conservan la ejecución
   del handle superviviente. Esto no valida la propiedad de archivos temporales.
 - Transferencias IOSurface propagan errores de bloqueo/desbloqueo y validan
@@ -33,8 +35,13 @@ Los resultados y comandos están en [APPLE_SILICON.md](APPLE_SILICON.md).
 
 ## Trabajo pendiente y evidencia necesaria
 
-1. **Coste y selección de backend.** Completar el perfil interno con la espera
-   de Metal y memoria máxima. Ampliar la calibración automática a otros modelos,
+1. **Coste y selección de backend.** Atribuir la huella que queda tras destruir
+   el modelo mediante cargas repetidas y distinguir cachés de crecimiento sostenido.
+   La métrica del proceso no cubre necesariamente servicios/recursos externos del driver.
+   Evaluar staging compartido entre capas bajo el mutex existente, manteniendo
+   publicación atómica, alias y liberación al destruir los programas.
+   Desglosar el trabajo Metal incluido en la espera previa a ANE antes de tratarla
+   como sobrecarga eliminable. Ampliar la calibración automática a otros modelos,
    formatos y generaciones de Apple; los umbrales actuales solo tienen evidencia
    en M3/Q8_0. Medir contextos mayores y comprobar siempre la ejecución efectiva.
 2. **Amortización del dispatch.** Comparar tiles mayores y otras fusiones lineales

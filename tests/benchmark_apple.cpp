@@ -10,6 +10,21 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <memory>
+#include <mach/mach.h>
+
+static bool report_memory(const char* phase) {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS ||
+        count < TASK_VM_INFO_REV3_COUNT || info.ledger_phys_footprint_peak < 0) {
+        std::puts("FAIL: TASK_VM_INFO with footprint peak is unavailable"); return false;
+    }
+    std::printf("MEMORY phase=%s footprint_bytes=%llu peak_footprint_bytes=%llu resident_bytes=%llu\n",
+        phase, (unsigned long long)info.phys_footprint,
+        (unsigned long long)info.ledger_phys_footprint_peak, (unsigned long long)info.resident_size);
+    return true;
+}
 
 // Hardware benchmark, deliberately not a CTest: NT_TEST_MODEL selects a small
 // Llama GGUF and NT_ANE_LAYERS selects the backend. Report load, first prefill
@@ -18,16 +33,17 @@ int main(int argc, char** argv) {
     const char* path = std::getenv("NT_TEST_MODEL");
     int count = argc > 1 ? std::atoi(argv[1]) : 32;
     int repeats = argc > 2 ? std::atoi(argv[2]) : 9;
-    bool profile = false, prime = false, bad_option = false;
+    bool profile = false, prime = false, memory = false, bad_option = false;
     for (int i = 3; i < argc; ++i) {
         if (std::strcmp(argv[i], "--profile") == 0) profile = true;
         else if (std::strcmp(argv[i], "--prime-ane") == 0) prime = true;
+        else if (std::strcmp(argv[i], "--memory") == 0) memory = true;
         else bad_option = true;
     }
     const char* layers = std::getenv("NT_ANE_LAYERS");
     int requested = layers ? std::atoi(layers) : 0;
     if (!path || count < 2 || count > 512 || repeats < 3 || repeats > 100 || bad_option || (prime && requested <= 0)) {
-        std::puts("Usage: NT_TEST_MODEL=model.gguf NT_ANE_LAYERS=N benchmark_apple [tokens:2..512] [repeats:3..100] [--profile] [--prime-ane]");
+        std::puts("Usage: NT_TEST_MODEL=model.gguf NT_ANE_LAYERS=N benchmark_apple [tokens:2..512] [repeats:3..100] [--profile] [--prime-ane] [--memory]");
         return 1;
     }
 #ifdef NT_ANE
@@ -38,14 +54,16 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     auto& device = nt::CUDADevice::instance();
     if (!device.init()) return 1;
+    if (memory && !report_memory("device")) return 1;
 #ifdef NT_ANE
     size_t attempts_before = nt::ane::FusedFFN::compilation_attempt_count();
 #endif
     auto start = Clock::now();
-    nt::Transformer model;
-    if (!model.load(path, prime ? std::max(count, 32) : count, false)) return 1;
+    auto model = std::make_unique<nt::Transformer>();
+    if (!model->load(path, prime ? std::max(count, 32) : count, false)) return 1;
     device.synchronize();
     double load_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    if (memory && !report_memory("loaded")) return 1;
 #ifdef NT_ANE
     if (nt::ane::FusedFFN::compilation_attempt_count() != attempts_before) {
         std::puts("FAIL: model load attempted ANE compilation"); return 1;
@@ -60,9 +78,10 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 32; ++i) prime_tokens[i] = 1 + (i * 7) % 100;
         size_t prime_before = nt::ane::FusedFFN::evaluation_count();
         start = Clock::now();
-        model.forward(prime_tokens.data(), 32, 0);
+        model->forward(prime_tokens.data(), 32, 0);
         device.synchronize();
         prime_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        if (memory && !report_memory("primed")) return 1;
         if (nt::ane::FusedFFN::evaluation_count() != prime_before + size_t(requested)) {
             std::puts("FAIL: priming did not execute all requested ANE layers"); return 1;
         }
@@ -77,14 +96,16 @@ int main(int argc, char** argv) {
     double first_prefill_ms = 0, second_prefill_ms = 0;
     for (int i = -2; i < repeats; ++i) {
         start = Clock::now();
-        logits = model.forward(tokens.data(), count, 0);
+        logits = model->forward(tokens.data(), count, 0);
         device.synchronize();
         double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         if (i == -2) first_prefill_ms = ms;
         if (i == -1) second_prefill_ms = ms;
         if (i >= 0) times.push_back(ms);
+        if (i == -2 && memory && !report_memory("first_prefill")) return 1;
     }
-    std::vector<float> result(model.config().vocab_size);
+    if (memory && !report_memory("steady")) return 1;
+    std::vector<float> result(model->config().vocab_size);
     nt_cuda_memcpy_d2h(result.data(), logits, result.size() * sizeof(float));
     for (float value : result) if (!std::isfinite(value)) return 1;
     size_t evaluations = 0;
@@ -125,15 +146,19 @@ int main(int argc, char** argv) {
 #ifdef NT_ANE
     if (profile) {
         auto p = nt::ane::FusedFFN::profile();
-        for (double value : {p.compilation_ms, p.weights_ms, p.bridge_compile_ms, p.input_ms,
+        for (double value : {p.metal_wait_ms, p.compilation_ms, p.weights_ms, p.bridge_compile_ms, p.input_ms,
             p.write_ms, p.evaluate_ms, p.read_ms, p.output_ms})
             if (!std::isfinite(value) || value < 0) return 1;
         size_t tiles = evaluations * ((ane_tokens + 31) / 32);
         if (prime) tiles += requested;
         if (p.tile_evaluations < tiles || (!tiles && p.tile_evaluations)) return 1;
-        std::printf("PROFILE compilation_ms=%.3f weights_ms=%.3f bridge_compile_ms=%.3f input_ms=%.3f write_ms=%.3f evaluate_ms=%.3f read_ms=%.3f output_ms=%.3f tile_evaluations=%zu\n",
+        if (p.metal_waits != evaluations + (prime ? size_t(requested) : 0)) return 1;
+        std::printf("PROFILE compilation_ms=%.3f weights_ms=%.3f bridge_compile_ms=%.3f input_ms=%.3f write_ms=%.3f evaluate_ms=%.3f read_ms=%.3f output_ms=%.3f tile_evaluations=%zu metal_wait_ms=%.3f metal_waits=%zu\n",
             p.compilation_ms, p.weights_ms, p.bridge_compile_ms, p.input_ms, p.write_ms,
-            p.evaluate_ms, p.read_ms, p.output_ms, p.tile_evaluations);
+            p.evaluate_ms, p.read_ms, p.output_ms, p.tile_evaluations, p.metal_wait_ms, p.metal_waits);
     }
 #endif
+    model.reset();
+    device.synchronize();
+    if (memory && !report_memory("destroyed")) return 1;
 }

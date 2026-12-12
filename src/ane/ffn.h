@@ -28,6 +28,8 @@ public:
     static size_t evaluated_token_count(); // Successful calls, excluding padded tile positions.
     static size_t compilation_attempt_count(); // Includes unsupported/rejected programs.
     struct Profile {
+        double metal_wait_ms = 0;
+        size_t metal_waits = 0;
         double compilation_ms = 0, weights_ms = 0, bridge_compile_ms = 0;
         double input_ms = 0, write_ms = 0, evaluate_ms = 0, read_ms = 0, output_ms = 0;
         size_t tile_evaluations = 0; // Includes retries and padded tiles.
@@ -36,6 +38,8 @@ public:
     // Compilation includes weights and bridge_compile; these fields must not be added together.
     static void set_profiling(bool enabled);
     static Profile profile();
+    // Complete preceding Metal work before CPU/ANE access; optionally profile the wait.
+    static void synchronize_inputs();
     FusedFFN(const FusedFFN&) = delete;
     FusedFFN& operator=(const FusedFFN&) = delete;
 private:

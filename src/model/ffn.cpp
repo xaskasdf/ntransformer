@@ -114,7 +114,7 @@ void FFN::forward(
 #ifdef NT_ANE
     const int ane_tokens = ane::FusedFFN::prefill_tokens(seq_len, ane_policy_, bool(ane_ffn_));
     if ((ane_pending_ || ane_ffn_) && !delta_mode_ && seq_len > 1 && ane_tokens > 0) {
-        CUDADevice::instance().synchronize();
+        ane::FusedFFN::synchronize_inputs();
         if (ane_pending_) {
             ane_pending_ = false; // Failed/unsupported compilations must not repeat on every request.
             ane_ffn_ = ane::FusedFFN::create(w_gate_.data(), w_up_.data(), w_down_.data(),

@@ -387,8 +387,9 @@ entrada, escritura de IOSurface, evaluación, lectura y salida CPU. Está desact
 por defecto. Los totales incluyen dos calentamientos y las muestras medidas;
 `compilation_ms` **incluye** `weights_ms` y `bridge_compile_ms`, no se suman entre sí.
 El puente de compilación incluye archivos temporales, compilación, carga e I/O;
-no mide exclusivamente el compilador ANE. No se mide aquí la espera de Metal antes
-de entrar en FFN, atención, SiLU/down ni la espera del mutex.
+no mide exclusivamente el compilador ANE. En esta revisión inicial no se medía
+la espera previa de Metal; se añade en la revisión de memoria/sincronización más
+abajo. La atención, SiLU/down y espera del mutex no tienen temporizadores propios.
 
 El perfil mostró que reorganizar la salida era costoso. La conversión ahora hace
 la transposición en bloques de **32 canales × 4 tokens**, en lugar de recorrer
@@ -567,3 +568,72 @@ de un directorio UUID propio del test y no manipulan cachés ajenas.
 
 Validación final en M3: **15/15 Debug y 15/15 Release**, con Q8_0/Q4_K_M y sin
 omitir tests. Los criterios numéricos de inferencia se mantienen sin cambios.
+
+### Sincronización previa y huella de memoria (2026-12-12)
+
+El perfil añade `metal_wait_ms` y `metal_waits` alrededor de la sincronización
+que precede a cada intento ANE. Incluye envío/finalización de las colas y el
+trabajo GPU pendiente (atención, normalizaciones o SiLU/down anteriores), no solo
+sobrecarga de la API. No incluye espera para adquirir el mutex, compilación ANE
+ni la sincronización final del benchmark. Un valor cero en la referencia Metal
+significa que no hubo fronteras ANE, no que Metal ejecutara sin esperas.
+El perfil permanece optativo y no consulta el reloj cuando está desactivado.
+
+`benchmark_apple ... --memory` consulta `TASK_VM_INFO` tras inicializar el dispositivo,
+cargar, preparar opcionalmente ANE, hacer el primer prefill, terminar las muestras
+y destruir el modelo. Informa `phys_footprint`, `ledger_phys_footprint_peak` y
+`resident_size`, en bytes, mediante la
+[estructura Mach documentada por Apple](https://developer.apple.com/documentation/kernel/task_vm_info_data_t).
+Las consultas quedan fuera de los intervalos cronometrados; no hay hilo de sondeo.
+El máximo proviene del kernel e incluye picos entre consultas; no se reinicia por
+fase. Si no está disponible la revisión necesaria del API, el diagnóstico falla
+explícitamente. La opción también funciona en el build Metal sin ANE.
+
+La huella física del proceso y RSS son métricas distintas; no se suman entre sí
+ni al presupuesto del allocator Metal. Estas cifras tampoco garantizan cubrir
+la memoria de servicios externos o todos los recursos del driver ANE. La muestra
+tras destruir el modelo conserva el dispositivo, caches y buffers del benchmark;
+no equivale a medir el proceso después de salir.
+
+```bash
+NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf NT_ANE_LAYERS=16 \
+  build/apple-release/src/metal/benchmark_apple 128 9 --profile --memory
+```
+
+M3, Llama 3.2 1B Q8_0, Release, procesos separados y sin trabajos simultáneos.
+Las fases son medias sobre once llamadas (dos calentamientos y nueve muestras);
+la latencia es la mediana de las nueve muestras. No son una descomposición exacta
+de esa mediana y no incluyen las mismas llamadas que ella.
+
+| Tokens | Capas ANE | Mediana (ms) | Espera previa media (ms) | Evaluación ANE media (ms) | Huella estable (MiB) | Pico del proceso (MiB) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 28 | 16 | 173,709 | 0 | 0 | 1314,6 | 1314,9 |
+| 32 | 0 | 197,639 | 0 | 0 | 1315,1 | 1315,3 |
+| 32 | 16 | 170,717 | 107,225 | 57,764 | 1544,5 | 1603,5 |
+| 128 | 0 | 803,097 | 0 | 0 | 1326,3 | 1326,4 |
+| 128 | 16 | 651,200 | 403,565 | 210,508 | 1651,9 | 1704,2 |
+| 512 | 0 | 3509,512 | 0 | 0 | 1371,3 | 1379,4 |
+| 512 | 16 | 2941,805 | 1898,509 | 844,303 | 2049,3 | 2110,6 |
+
+El caso corto sin preparación no compiló ni ejecutó ANE. El control de 28 tokens
+con preparación sí ejecutó sus 16 capas y registró 96 sincronizaciones incluyendo
+la preparación. Los controles a 128 tokens **sin ambos diagnósticos** dieron
+802,835 ms con Metal y 646,650 ms con 16 capas ANE; las diferencias entre corridas
+no aíslan por sí solas el coste del perfilador.
+
+El staging FP32 actual retiene `tokens * 2 * intermediate * sizeof(float)` por
+programa. Para estas 16 capas, con `intermediate=8192`, suma 128 MiB a 128 tokens
+y 512 MiB a 512. Esto motiva evaluar un staging compartido, conservando alias y
+publicación atómica. No atribuye toda la huella medida a esos buffers.
+Después de destruir el modelo quedaron aproximadamente 407–823 MiB de huella en
+las corridas principales: hace falta repetir cargas y estudiar cachés/asignaciones
+para distinguir retención acotada de una fuga.
+
+Debug y Release pasan **15/15** tests; Metal sin ANE pasa **3/3** y ejecuta el nuevo
+diagnóstico de memoria. El test del perfil verifica activación, congelación y reset
+de los contadores de espera. Los benchmarks verifican el número esperado de
+sincronizaciones y evaluación efectiva. Las mediciones a 512 tokens comprueban
+salidas finitas, pero no amplían por sí solas la matriz numérica validada hasta
+128 tokens ni prueban calidad de generación en contextos más largos.
+
+[Datos por fase, controles y smoke Metal sin ANE](benchmarks/apple-m3-2026-12-12/synchronization-memory.json).

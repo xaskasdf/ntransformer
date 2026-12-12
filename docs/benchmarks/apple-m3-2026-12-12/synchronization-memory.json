@@ -1,0 +1,988 @@
+{
+  "date": "2026-12-12",
+  "hardware": "Apple M3, 16 GiB",
+  "os": "macOS 26.6",
+  "compiler": "AppleClang 21",
+  "model": "Llama 3.2 1B Instruct Q8_0",
+  "methodology": [
+    "Primary and control runs Release; Metal-only smoke Debug. Separate process per case; no concurrent benchmarks/builds/tests. Fixed IDs, GPU synchronized, two warmups then nine samples except diagnostic smoke controls (three).",
+    "Primary runs use --profile --memory; first two controls have neither; last control additionally uses --prime-ane. Metal-only smoke uses --memory.",
+    "Profile totals include warmups and optional priming. Metal wait measures preceding queued GPU work and submission/completion cost, not pure API overhead. Compilation includes weights/bridge subphases; do not add them twice.",
+    "Memory is TASK_VM_INFO process phys_footprint, ledger_phys_footprint_peak and resident_size in bytes; queries outside timed intervals. Peak is cumulative from the kernel, not max of periodic samples. No total-system/driver-daemon memory claim.",
+    "After destruction the device, caches and benchmark buffers remain. Residual footprint is observed, not classified as a leak.",
+    "512-token runs check finite outputs and effective ANE routing, but this artifact does not extend the existing numerical parity matrix beyond 128 tokens."
+  ],
+  "profiled": [
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3948976,
+          "peak_footprint_bytes": 3948976,
+          "resident_bytes": 12648448
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331480904,
+          "peak_footprint_bytes": 1331480904,
+          "resident_bytes": 2660253696
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1378273632,
+          "peak_footprint_bytes": 1378273632,
+          "resident_bytes": 2662776832
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1378519392,
+          "peak_footprint_bytes": 1378519392,
+          "resident_bytes": 2663038976
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 754009096,
+          "peak_footprint_bytes": 1378814304,
+          "resident_bytes": 721059840
+        }
+      ],
+      "bench": {
+        "tokens": 28,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 216.771,
+        "min_ms": 173.615,
+        "median_ms": 173.652,
+        "p90_ms": 173.871,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 220.19,
+        "second_prefill_ms": 173.943,
+        "cold_total_ms": 436.961,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 0.0,
+        "weights_ms": 0.0,
+        "bridge_compile_ms": 0.0,
+        "input_ms": 0.0,
+        "write_ms": 0.0,
+        "evaluate_ms": 0.0,
+        "read_ms": 0.0,
+        "output_ms": 0.0,
+        "tile_evaluations": 0,
+        "metal_wait_ms": 0.0,
+        "metal_waits": 0
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331398984,
+          "peak_footprint_bytes": 1331398984,
+          "resident_bytes": 2660171776
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1378257248,
+          "peak_footprint_bytes": 1378257248,
+          "resident_bytes": 2662760448
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1378503008,
+          "peak_footprint_bytes": 1378503008,
+          "resident_bytes": 2663022592
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 778535992,
+          "peak_footprint_bytes": 1378797920,
+          "resident_bytes": 745553920
+        }
+      ],
+      "bench": {
+        "tokens": 28,
+        "layers": 1,
+        "repeats": 9,
+        "load_ms": 164.845,
+        "min_ms": 173.656,
+        "median_ms": 173.701,
+        "p90_ms": 173.738,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 198.988,
+        "second_prefill_ms": 173.77,
+        "cold_total_ms": 363.833,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 0.0,
+        "weights_ms": 0.0,
+        "bridge_compile_ms": 0.0,
+        "input_ms": 0.0,
+        "write_ms": 0.0,
+        "evaluate_ms": 0.0,
+        "read_ms": 0.0,
+        "output_ms": 0.0,
+        "tile_evaluations": 0,
+        "metal_wait_ms": 0.0,
+        "metal_waits": 0
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331382624,
+          "peak_footprint_bytes": 1331382624,
+          "resident_bytes": 2660139008
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1378240864,
+          "peak_footprint_bytes": 1378240864,
+          "resident_bytes": 2662744064
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1378486624,
+          "peak_footprint_bytes": 1378486624,
+          "resident_bytes": 2663006208
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 777389088,
+          "peak_footprint_bytes": 1378781536,
+          "resident_bytes": 744423424
+        }
+      ],
+      "bench": {
+        "tokens": 28,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 163.526,
+        "min_ms": 173.678,
+        "median_ms": 173.709,
+        "p90_ms": 173.839,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 196.276,
+        "second_prefill_ms": 173.831,
+        "cold_total_ms": 359.802,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 0.0,
+        "weights_ms": 0.0,
+        "bridge_compile_ms": 0.0,
+        "input_ms": 0.0,
+        "write_ms": 0.0,
+        "evaluate_ms": 0.0,
+        "read_ms": 0.0,
+        "output_ms": 0.0,
+        "tile_evaluations": 0,
+        "metal_wait_ms": 0.0,
+        "metal_waits": 0
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331480904,
+          "peak_footprint_bytes": 1331480904,
+          "resident_bytes": 2660253696
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1378683208,
+          "peak_footprint_bytes": 1378683208,
+          "resident_bytes": 2662907904
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1378961736,
+          "peak_footprint_bytes": 1378961736,
+          "resident_bytes": 2663202816
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 800818256,
+          "peak_footprint_bytes": 1379223880,
+          "resident_bytes": 767819776
+        }
+      ],
+      "bench": {
+        "tokens": 32,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 164.072,
+        "min_ms": 197.579,
+        "median_ms": 197.639,
+        "p90_ms": 197.712,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 219.251,
+        "second_prefill_ms": 197.715,
+        "cold_total_ms": 383.324,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 0.0,
+        "weights_ms": 0.0,
+        "bridge_compile_ms": 0.0,
+        "input_ms": 0.0,
+        "write_ms": 0.0,
+        "evaluate_ms": 0.0,
+        "read_ms": 0.0,
+        "output_ms": 0.0,
+        "tile_evaluations": 0,
+        "metal_wait_ms": 0.0,
+        "metal_waits": 0
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331546464,
+          "peak_footprint_bytes": 1331546464,
+          "resident_bytes": 2660302848
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1551469016,
+          "peak_footprint_bytes": 1613433352,
+          "resident_bytes": 2839265280
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1551747544,
+          "peak_footprint_bytes": 1613433352,
+          "resident_bytes": 2839543808
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 825296000,
+          "peak_footprint_bytes": 1613433352,
+          "resident_bytes": 793608192
+        }
+      ],
+      "bench": {
+        "tokens": 32,
+        "layers": 1,
+        "repeats": 9,
+        "load_ms": 164.962,
+        "min_ms": 195.617,
+        "median_ms": 195.734,
+        "p90_ms": 196.762,
+        "ane_evaluations": 11,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 427.579,
+        "second_prefill_ms": 195.753,
+        "cold_total_ms": 592.54,
+        "compilation_attempts": 1,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 203.831,
+        "weights_ms": 34.66,
+        "bridge_compile_ms": 168.886,
+        "input_ms": 0.712,
+        "write_ms": 0.057,
+        "evaluate_ms": 38.805,
+        "read_ms": 0.311,
+        "output_ms": 3.382,
+        "tile_evaluations": 11,
+        "metal_wait_ms": 32.832,
+        "metal_waits": 11
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331677512,
+          "peak_footprint_bytes": 1331677512,
+          "resident_bytes": 2660450304
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1619266104,
+          "peak_footprint_bytes": 1681427024,
+          "resident_bytes": 2906947584
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1619528248,
+          "peak_footprint_bytes": 1681427024,
+          "resident_bytes": 2907209728
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 426984384,
+          "peak_footprint_bytes": 1681427024,
+          "resident_bytes": 395378688
+        }
+      ],
+      "bench": {
+        "tokens": 32,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 165.833,
+        "min_ms": 170.282,
+        "median_ms": 170.717,
+        "p90_ms": 171.205,
+        "ane_evaluations": 176,
+        "ane_tokens": 32,
+        "partial_tiles": 0,
+        "first_prefill_ms": 2941.201,
+        "second_prefill_ms": 170.905,
+        "cold_total_ms": 3107.034,
+        "compilation_attempts": 16,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 2664.538,
+        "weights_ms": 469.618,
+        "bridge_compile_ms": 2193.316,
+        "input_ms": 11.409,
+        "write_ms": 0.936,
+        "evaluate_ms": 635.407,
+        "read_ms": 7.831,
+        "output_ms": 55.096,
+        "tile_evaluations": 176,
+        "metal_wait_ms": 1179.48,
+        "metal_waits": 176
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3981744,
+          "peak_footprint_bytes": 3981744,
+          "resident_bytes": 12681216
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1334774112,
+          "peak_footprint_bytes": 1334774112,
+          "resident_bytes": 2663530496
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1390397792,
+          "peak_footprint_bytes": 1390397792,
+          "resident_bytes": 2667528192
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1390725472,
+          "peak_footprint_bytes": 1390823776,
+          "resident_bytes": 2667872256
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 863274040,
+          "peak_footprint_bytes": 1390823776,
+          "resident_bytes": 820854784
+        }
+      ],
+      "bench": {
+        "tokens": 128,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 201.926,
+        "min_ms": 802.685,
+        "median_ms": 803.097,
+        "p90_ms": 803.284,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 828.571,
+        "second_prefill_ms": 803.05,
+        "cold_total_ms": 1030.497,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 0.0,
+        "weights_ms": 0.0,
+        "bridge_compile_ms": 0.0,
+        "input_ms": 0.0,
+        "write_ms": 0.0,
+        "evaluate_ms": 0.0,
+        "read_ms": 0.0,
+        "output_ms": 0.0,
+        "tile_evaluations": 0,
+        "metal_wait_ms": 0.0,
+        "metal_waits": 0
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3916208,
+          "peak_footprint_bytes": 3916208,
+          "resident_bytes": 12615680
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1334675784,
+          "peak_footprint_bytes": 1334675784,
+          "resident_bytes": 2663448576
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1568836104,
+          "peak_footprint_bytes": 1625131528,
+          "resident_bytes": 2856599552
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1569868296,
+          "peak_footprint_bytes": 1625131528,
+          "resident_bytes": 2857631744
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 720634912,
+          "peak_footprint_bytes": 1625131528,
+          "resident_bytes": 687357952
+        }
+      ],
+      "bench": {
+        "tokens": 128,
+        "layers": 1,
+        "repeats": 9,
+        "load_ms": 168.445,
+        "min_ms": 793.549,
+        "median_ms": 793.824,
+        "p90_ms": 796.308,
+        "ane_evaluations": 11,
+        "ane_tokens": 128,
+        "partial_tiles": 0,
+        "first_prefill_ms": 985.322,
+        "second_prefill_ms": 794.082,
+        "cold_total_ms": 1153.768,
+        "compilation_attempts": 1,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 166.074,
+        "weights_ms": 34.944,
+        "bridge_compile_ms": 130.894,
+        "input_ms": 2.831,
+        "write_ms": 0.234,
+        "evaluate_ms": 151.349,
+        "read_ms": 1.284,
+        "output_ms": 14.579,
+        "tile_evaluations": 44,
+        "metal_wait_ms": 101.008,
+        "metal_waits": 11
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1334692168,
+          "peak_footprint_bytes": 1334692168,
+          "resident_bytes": 2663464960
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1731103360,
+          "peak_footprint_bytes": 1786972824,
+          "resident_bytes": 3018735616
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1732102784,
+          "peak_footprint_bytes": 1786972824,
+          "resident_bytes": 3019735040
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 528270320,
+          "peak_footprint_bytes": 1786972824,
+          "resident_bytes": 496631808
+        }
+      ],
+      "bench": {
+        "tokens": 128,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 169.139,
+        "min_ms": 650.607,
+        "median_ms": 651.2,
+        "p90_ms": 651.846,
+        "ane_evaluations": 176,
+        "ane_tokens": 128,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3442.72,
+        "second_prefill_ms": 657.86,
+        "cold_total_ms": 3611.859,
+        "compilation_attempts": 16,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 2664.951,
+        "weights_ms": 473.433,
+        "bridge_compile_ms": 2189.921,
+        "input_ms": 44.72,
+        "write_ms": 3.46,
+        "evaluate_ms": 2315.591,
+        "read_ms": 20.107,
+        "output_ms": 232.044,
+        "tile_evaluations": 704,
+        "metal_wait_ms": 4439.217,
+        "metal_waits": 176
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1347307872,
+          "peak_footprint_bytes": 1347307872,
+          "resident_bytes": 2676064256
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1437911416,
+          "peak_footprint_bytes": 1437911416,
+          "resident_bytes": 2686713856
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1437944184,
+          "peak_footprint_bytes": 1446365560,
+          "resident_bytes": 2686763008
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 850871400,
+          "peak_footprint_bytes": 1446365560,
+          "resident_bytes": 836632576
+        }
+      ],
+      "bench": {
+        "tokens": 512,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 194.184,
+        "min_ms": 3508.048,
+        "median_ms": 3509.512,
+        "p90_ms": 3509.975,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3535.567,
+        "second_prefill_ms": 3508.405,
+        "cold_total_ms": 3729.751,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 0.0,
+        "weights_ms": 0.0,
+        "bridge_compile_ms": 0.0,
+        "input_ms": 0.0,
+        "write_ms": 0.0,
+        "evaluate_ms": 0.0,
+        "read_ms": 0.0,
+        "output_ms": 0.0,
+        "tile_evaluations": 0,
+        "metal_wait_ms": 0.0,
+        "metal_waits": 0
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1347307872,
+          "peak_footprint_bytes": 1347307872,
+          "resident_bytes": 2676064256
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1608714784,
+          "peak_footprint_bytes": 1672727096,
+          "resident_bytes": 2896461824
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1608698400,
+          "peak_footprint_bytes": 1672727096,
+          "resident_bytes": 2896445440
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 713507872,
+          "peak_footprint_bytes": 1672727096,
+          "resident_bytes": 682655744
+        }
+      ],
+      "bench": {
+        "tokens": 512,
+        "layers": 1,
+        "repeats": 9,
+        "load_ms": 169.784,
+        "min_ms": 3469.499,
+        "median_ms": 3474.343,
+        "p90_ms": 3477.083,
+        "ane_evaluations": 11,
+        "ane_tokens": 512,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3682.605,
+        "second_prefill_ms": 3474.053,
+        "cold_total_ms": 3852.389,
+        "compilation_attempts": 1,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 184.927,
+        "weights_ms": 35.32,
+        "bridge_compile_ms": 149.34,
+        "input_ms": 11.325,
+        "write_ms": 0.891,
+        "evaluate_ms": 573.995,
+        "read_ms": 4.237,
+        "output_ms": 58.476,
+        "tile_evaluations": 176,
+        "metal_wait_ms": 443.954,
+        "metal_waits": 11
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3932592,
+          "peak_footprint_bytes": 3932592,
+          "resident_bytes": 12632064
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1347373408,
+          "peak_footprint_bytes": 1347373408,
+          "resident_bytes": 2676129792
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 2148895696,
+          "peak_footprint_bytes": 2213170152,
+          "resident_bytes": 3339075584
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 2148895696,
+          "peak_footprint_bytes": 2213170152,
+          "resident_bytes": 3342188544
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 779011200,
+          "peak_footprint_bytes": 2213170152,
+          "resident_bytes": 747110400
+        }
+      ],
+      "bench": {
+        "tokens": 512,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 170.381,
+        "min_ms": 2940.919,
+        "median_ms": 2941.805,
+        "p90_ms": 2952.713,
+        "ane_evaluations": 176,
+        "ane_tokens": 512,
+        "partial_tiles": 0,
+        "first_prefill_ms": 5741.848,
+        "second_prefill_ms": 2957.938,
+        "cold_total_ms": 5912.229,
+        "compilation_attempts": 16,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      },
+      "profile": {
+        "compilation_ms": 2769.284,
+        "weights_ms": 528.926,
+        "bridge_compile_ms": 2238.64,
+        "input_ms": 178.561,
+        "write_ms": 13.242,
+        "evaluate_ms": 9287.336,
+        "read_ms": 77.815,
+        "output_ms": 922.511,
+        "tile_evaluations": 2816,
+        "metal_wait_ms": 20883.602,
+        "metal_waits": 176
+      }
+    }
+  ],
+  "controls": [
+    {
+      "memory": [],
+      "bench": {
+        "tokens": 128,
+        "layers": 0,
+        "repeats": 9,
+        "load_ms": 179.037,
+        "min_ms": 802.632,
+        "median_ms": 802.835,
+        "p90_ms": 803.088,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 822.646,
+        "second_prefill_ms": 803.068,
+        "cold_total_ms": 1001.683,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      }
+    },
+    {
+      "memory": [],
+      "bench": {
+        "tokens": 128,
+        "layers": 16,
+        "repeats": 9,
+        "load_ms": 170.891,
+        "min_ms": 646.1,
+        "median_ms": 646.65,
+        "p90_ms": 647.639,
+        "ane_evaluations": 176,
+        "ane_tokens": 128,
+        "partial_tiles": 0,
+        "first_prefill_ms": 3431.295,
+        "second_prefill_ms": 653.806,
+        "cold_total_ms": 3602.185,
+        "compilation_attempts": 16,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      }
+    },
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 3981744,
+          "peak_footprint_bytes": 3981744,
+          "resident_bytes": 12681216
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331562848,
+          "peak_footprint_bytes": 1331562848,
+          "resident_bytes": 2660319232
+        },
+        {
+          "phase": "primed",
+          "footprint_bytes": 1619249720,
+          "peak_footprint_bytes": 1681410640,
+          "resident_bytes": 2906931200
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1619479096,
+          "peak_footprint_bytes": 1681410640,
+          "resident_bytes": 2907160576
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1619479096,
+          "peak_footprint_bytes": 1681410640,
+          "resident_bytes": 2907160576
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 427000792,
+          "peak_footprint_bytes": 1681410640,
+          "resident_bytes": 395378688
+        }
+      ],
+      "bench": {
+        "tokens": 28,
+        "layers": 16,
+        "repeats": 3,
+        "load_ms": 200.242,
+        "min_ms": 159.708,
+        "median_ms": 159.965,
+        "p90_ms": 160.563,
+        "ane_evaluations": 80,
+        "ane_tokens": 28,
+        "partial_tiles": 0,
+        "first_prefill_ms": 160.088,
+        "second_prefill_ms": 160.314,
+        "cold_total_ms": 3238.515,
+        "compilation_attempts": 16,
+        "auto_policy": 1,
+        "primed": 1,
+        "prime_ms": 2878.185
+      },
+      "profile": {
+        "compilation_ms": 2591.39,
+        "weights_ms": 469.69,
+        "bridge_compile_ms": 2119.965,
+        "input_ms": 5.485,
+        "write_ms": 0.521,
+        "evaluate_ms": 346.982,
+        "read_ms": 5.12,
+        "output_ms": 36.673,
+        "tile_evaluations": 96,
+        "metal_wait_ms": 636.496,
+        "metal_waits": 96
+      }
+    }
+  ],
+  "metal_only_smoke": [
+    {
+      "memory": [
+        {
+          "phase": "device",
+          "footprint_bytes": 4014512,
+          "peak_footprint_bytes": 4014512,
+          "resident_bytes": 12763136
+        },
+        {
+          "phase": "loaded",
+          "footprint_bytes": 1331497288,
+          "peak_footprint_bytes": 1331497288,
+          "resident_bytes": 2660433920
+        },
+        {
+          "phase": "first_prefill",
+          "footprint_bytes": 1378683208,
+          "peak_footprint_bytes": 1378683208,
+          "resident_bytes": 2663088128
+        },
+        {
+          "phase": "steady",
+          "footprint_bytes": 1378961736,
+          "peak_footprint_bytes": 1378961736,
+          "resident_bytes": 2663383040
+        },
+        {
+          "phase": "destroyed",
+          "footprint_bytes": 689357832,
+          "peak_footprint_bytes": 1379223880,
+          "resident_bytes": 656605184
+        }
+      ],
+      "bench": {
+        "tokens": 32,
+        "layers": 0,
+        "repeats": 3,
+        "load_ms": 226.463,
+        "min_ms": 198.541,
+        "median_ms": 198.587,
+        "p90_ms": 198.595,
+        "ane_evaluations": 0,
+        "ane_tokens": 0,
+        "partial_tiles": 0,
+        "first_prefill_ms": 220.335,
+        "second_prefill_ms": 198.481,
+        "cold_total_ms": 446.798,
+        "compilation_attempts": 0,
+        "auto_policy": 1,
+        "primed": 0,
+        "prime_ms": 0.0
+      }
+    }
+  ],
+  "validation": {
+    "debug_tests": 15,
+    "release_tests": 15,
+    "metal_only_tests": 3,
+    "skipped": 0
+  }
+}

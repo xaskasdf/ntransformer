@@ -1,4 +1,5 @@
 #include "ffn.h"
+#include "core/device.h"
 #include "vendor/ane_bridge.h"
 #import <Foundation/Foundation.h>
 #include <cmath>
@@ -105,6 +106,12 @@ void FusedFFN::set_profiling(bool enabled) {
 FusedFFN::Profile FusedFFN::profile() {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     return profile_data;
+}
+void FusedFFN::synchronize_inputs() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    ProfileScope timer(profile_data.metal_wait_ms);
+    if (profiling) ++profile_data.metal_waits;
+    CUDADevice::instance().synchronize();
 }
 std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, const void* down,
     DType gt, DType ut, DType dt, int hidden, int intermediate, Output output) {
