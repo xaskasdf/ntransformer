@@ -15,6 +15,8 @@ extern "C" {
 // Opaque kernel handle
 typedef struct ANEKernelHandle ANEKernelHandle;
 
+// Callers serialize bridge operations; FusedFFN uses its runtime mutex.
+
 // Initialize ANE runtime (load private framework, resolve classes)
 // Returns 0 on success, -1 on failure
 int ane_bridge_init(void);
@@ -36,6 +38,9 @@ ANEKernelHandle *ane_bridge_compile(const char *mil_text, size_t mil_len,
 
 // Compile with multiple named weight files (for transformer kernels)
 // weight_names: array of weight file paths (e.g. "@model_path/weights/wq.bin")
+// Names must be unique, flat filenames under @model_path/weights/.
+// Temporary inputs are shared by identical live handles in this process.
+// If another cooperating process holds the same identifier, returns NULL.
 // weight_datas: array of weight data pointers
 // weight_lens: array of weight data lengths
 // n_weights: number of weight files

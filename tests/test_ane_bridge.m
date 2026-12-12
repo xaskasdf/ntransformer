@@ -3,6 +3,15 @@
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #include <string.h>
+#include <unistd.h>
+#include <errno.h>
+
+static int writes_until_failure = -1;
+static ssize_t test_write(int fd, const void *data, size_t bytes) {
+    if (writes_until_failure == 0) { errno = ENOSPC; return -1; }
+    if (writes_until_failure > 0) --writes_until_failure;
+    return write(fd, data, bytes);
+}
 
 static bool fail_lock, fail_unlock, missing_base;
 static int locks, unlocks, accesses;
@@ -25,10 +34,12 @@ static void *test_base(IOSurfaceRef surface) {
 #define IOSurfaceLock test_lock
 #define IOSurfaceUnlock test_unlock
 #define IOSurfaceGetBaseAddress test_base
+#define write test_write
 #include "../src/ane/vendor/ane_bridge.m"
 #undef IOSurfaceLock
 #undef IOSurfaceUnlock
 #undef IOSurfaceGetBaseAddress
+#undef write
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); return 1; } } while (0)
@@ -38,8 +49,113 @@ static bool transfer(ANEKernelHandle *kernel, bool read, int index, void *data, 
                 : ane_bridge_write_input(kernel, index, data, bytes);
 }
 
-int main(void) {
+static int check_files(const char *executable) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [@"nt-ane-files-test-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    CHECK([fm createDirectoryAtPath:root withIntermediateDirectories:NO attributes:nil error:nil]);
+    NSData *mil = [@"test MIL" dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *weights = @{@"@model_path/weights/wg.bin": @{@"data": mil}};
+    NSString *path = [root stringByAppendingPathComponent:@"AB_CD"];
+    CHECK(!ane_acquire_files(root, nil));
+    CHECK(!ane_acquire_files(root, @42));
+    CHECK(!ane_acquire_files(root, @"../outside"));
+    CHECK(!ane_acquire_files(root, @""));
+    CHECK(!ane_weight_name_valid(@"@model_path/weights/../outside"));
+    CHECK(!ane_weight_name_valid(@"@model_path/weights/."));
+    CHECK(!ane_weight_name_valid(@"@model_path/weights/a/b"));
+    CHECK(!ane_weight_name_valid(@"@model_path/weights/"));
     @autoreleasepool {
+        NTANETemporaryFiles *first = ane_acquire_files(root, @"AB_CD");
+        CHECK(first && first.owned && ane_prepare_files(first, mil, weights));
+        @autoreleasepool {
+            NTANETemporaryFiles *second = ane_acquire_files(root, @"AB_CD");
+            CHECK(second == first && ane_prepare_files(second, mil, weights));
+            CHECK(!ane_prepare_files(second, [NSData data], weights));
+        }
+        CHECK([[NSData dataWithContentsOfFile:[path stringByAppendingPathComponent:@"model.mil"]] isEqual:mil]);
+        // The real compiler removes these inputs after consuming them on M3.
+        CHECK([fm removeItemAtPath:path error:nil]);
+        CHECK(ane_prepare_files(first, mil, weights));
+        NSTask *task = [NSTask new];
+        task.executableURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:executable]];
+        task.arguments = @[@"--acquire-files", root, @"AB_CD"];
+        CHECK([task launchAndReturnError:nil]);
+        [task waitUntilExit];
+        CHECK(task.terminationStatus == 1); // Another process must not mutate live inputs.
+    }
+    CHECK(![fm fileExistsAtPath:path]);
+    @autoreleasepool {
+        NSTask *task = [NSTask new];
+        task.executableURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:executable]];
+        task.arguments = @[@"--acquire-files", root, @"AB_CD"];
+        CHECK([task launchAndReturnError:nil]);
+        [task waitUntilExit];
+        CHECK(task.terminationStatus == 0); // Lock released and same identifier reusable.
+    }
+    // Pre-existing directories never reach a compiler that may remove them.
+    CHECK([fm createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:nil]);
+    CHECK([mil writeToFile:[path stringByAppendingPathComponent:@"model.mil"] atomically:YES]);
+    CHECK(!ane_acquire_files(root, @"AB_CD"));
+    CHECK([fm fileExistsAtPath:path]);
+    CHECK([[NSData dataWithContentsOfFile:[path stringByAppendingPathComponent:@"model.mil"]] isEqual:mil]);
+    // Refuse symlink directories and inputs without modifying their targets.
+    NSString *linked = [root stringByAppendingPathComponent:@"EF"];
+    CHECK(symlink(path.fileSystemRepresentation, linked.fileSystemRepresentation) == 0);
+    CHECK(!ane_acquire_files(root, @"EF"));
+    @autoreleasepool {
+        NTANETemporaryFiles *lease = ane_acquire_files(root, @"AB2");
+        CHECK(lease && ane_prepare_files(lease, mil, weights));
+        NSString *weightPath = [lease.path stringByAppendingPathComponent:@"weights/wg.bin"];
+        CHECK([fm removeItemAtPath:weightPath error:nil]);
+        CHECK(symlink([path stringByAppendingPathComponent:@"model.mil"].fileSystemRepresentation,
+            weightPath.fileSystemRepresentation) == 0);
+        CHECK(!ane_prepare_files(lease, mil, weights));
+    }
+    CHECK([[NSData dataWithContentsOfFile:[path stringByAppendingPathComponent:@"model.mil"]] isEqual:mil]);
+    // A non-directory weights entry must fail cleanly, not reach the compiler.
+    @autoreleasepool {
+        NTANETemporaryFiles *lease = ane_acquire_files(root, @"12");
+        CHECK(lease);
+        CHECK([mil writeToFile:[lease.path stringByAppendingPathComponent:@"weights"] atomically:YES]);
+        CHECK(!ane_prepare_files(lease, mil, weights));
+    }
+    CHECK(![fm fileExistsAtPath:[root stringByAppendingPathComponent:@"12"]]);
+    @autoreleasepool {
+        NTANETemporaryFiles *lease = ane_acquire_files(root, @"34");
+        CHECK(lease);
+        NSData *large = [NSMutableData dataWithLength:70000];
+        writes_until_failure = 1; // First chunk written, then simulated full disk.
+        CHECK(!ane_prepare_files(lease, large, @{}));
+        writes_until_failure = -1;
+        CHECK(![fm fileExistsAtPath:[lease.path stringByAppendingPathComponent:@"model.mil"]]);
+        CHECK(ane_prepare_files(lease, large, @{}));
+    }
+    CHECK(![fm fileExistsAtPath:[root stringByAppendingPathComponent:@"34"]]);
+    // Do not remove a replacement directory that no longer matches our inode.
+    NSString *replacement = [root stringByAppendingPathComponent:@"56"];
+    NSString *moved = [root stringByAppendingPathComponent:@"moved"];
+    @autoreleasepool {
+        NTANETemporaryFiles *lease = ane_acquire_files(root, @"56");
+        CHECK(lease);
+        CHECK([fm moveItemAtPath:replacement toPath:moved error:nil]);
+        CHECK([fm createDirectoryAtPath:replacement withIntermediateDirectories:NO attributes:nil error:nil]);
+        CHECK(!ane_prepare_files(lease, mil, weights));
+    }
+    CHECK([fm fileExistsAtPath:replacement] && [fm fileExistsAtPath:moved]);
+    CHECK([fm removeItemAtPath:root error:nil]); // Only this test's UUID directory.
+    puts("PASS: temporary input ownership, sharing, process locks, conflicts and symlinks");
+    return 0;
+}
+
+int main(int argc, const char **argv) {
+    @autoreleasepool {
+        if (argc == 4 && strcmp(argv[1], "--acquire-files") == 0) {
+            NTANETemporaryFiles *lease = ane_acquire_files([NSString stringWithUTF8String:argv[2]],
+                [NSString stringWithUTF8String:argv[3]]);
+            return lease ? 0 : 1;
+        }
+        CHECK(check_files(argv[0]) == 0);
         size_t size = 16;
         IOSurfaceRef surface = create_surface(size);
         CHECK(surface);

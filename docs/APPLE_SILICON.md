@@ -520,3 +520,50 @@ temporal; esa parte de la auditoría permanece abierta.
 En el M3, las suites Debug y Release pasan **15/15** tests cada una con ambos
 modelos Q8_0/Q4_K_M definidos, sin omisiones. El test de errores del puente no
 depende de assertions y también comprueba sus condiciones en Release.
+
+### Propiedad de archivos temporales (2026-12-12)
+
+Se probó eliminar la preparación manual y pasar solo MIL/pesos en el descriptor:
+el compilador del M3 falló con `InvalidMILProgram`. Los archivos siguen siendo
+necesarios. Además, el runtime puede eliminar el directorio después de consumirlo;
+recompilar un programa idéntico requiere poder recrearlo.
+
+`ane_temporary_files.h` centraliza esa preparación. Los handles idénticos del
+mismo proceso comparten una referencia al directorio y a su bloqueo. Liberar uno
+no ejecuta la limpieza del otro. Al liberar el último, el puente solo elimina un
+directorio que creó y cuyo dispositivo/inode todavía coincide. Un directorio
+preexistente sin referencia activa se rechaza antes de preparar entradas o llamar
+al compilador, pues este también puede eliminarlo. Si el runtime consumió el directorio, se recrea bajo el
+mismo bloqueo y se registra la nueva propiedad.
+
+Los identificadores se limitan a hexadecimales/guiones bajos, hasta 200 caracteres;
+los pesos usan nombres únicos sin subdirectorios. Se comprueban creación, escritura
+y cierre; un archivo parcial recién creado se retira si falla la escritura. Los
+archivos existentes deben coincidir byte por byte y no se sobrescriben. Se rechazan
+enlaces simbólicos y objetos que no sean del tipo/propietario esperado.
+
+Un `flock` exclusivo no bloqueante permanece durante la vida de los handles.
+Otra instancia que use este puente y el mismo identificador recibe fallo de
+compilación y usa Metal; no espera ni modifica sus entradas. Por la política de
+un intento por capa, esa instancia no reintenta ANE hasta recargar el modelo.
+Es una decisión conservadora: aún no se ha demostrado que el compilador privado
+admita acceso simultáneo a esos archivos entre procesos. Los modelos con distinto
+identificador no comparten el bloqueo. No coordina prototipos externos que ignoren
+el protocolo ni constituye aislamiento frente a modificaciones hostiles del sistema.
+
+Los archivos `.ntransformer-ane-<identificador>.lock` quedan vacíos en el directorio
+temporal: borrarlos al cerrar permitiría bloquear inodes distintos para un mismo
+nombre. El cierre del descriptor libera el bloqueo, incluso al terminar el proceso.
+Los restos de una terminación abrupta no se borran automáticamente: un directorio
+preexistente conserva el fallback aunque sus entradas coincidan. Su recuperación
+segura sigue pendiente.
+
+La prueba del puente cubre referencias compartidas, reconstrucción tras consumo,
+dos procesos en conflicto y adquisición posterior, entradas diferentes, enlaces,
+directorio reemplazado y un fallo simulado de disco lleno tras escribir el primer
+bloque de 64 KiB. La prueba ANE real conserva los tres ciclos de programas idénticos
+con evaluación del handle superviviente. Los casos de archivos se ejecutan dentro
+de un directorio UUID propio del test y no manipulan cachés ajenas.
+
+Validación final en M3: **15/15 Debug y 15/15 Release**, con Q8_0/Q4_K_M y sin
+omitir tests. Los criterios numéricos de inferencia se mantienen sin cambios.

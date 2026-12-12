@@ -9,6 +9,7 @@
 #include "ane_bridge.h"
 #include <unistd.h>
 #include <limits.h>
+#include "ane_temporary_files.h"
 
 // --- Private class references ---
 static Class g_ANEDesc = nil;
@@ -24,7 +25,7 @@ struct ANEKernelHandle {
     IOSurfaceRef *ioInputs;
     IOSurfaceRef *ioOutputs;
     id request;             // _ANERequest
-    NSString *tmpDir;
+    NTANETemporaryFiles *files;
     int nInputs, nOutputs;
     size_t *inputBytes;
     size_t *outputBytes;
@@ -97,7 +98,7 @@ ANEKernelHandle *ane_bridge_compile_multi_weights(
         for (int i = 0; i < n_weights; i++) {
             if (!weight_names[i] || !weight_datas[i] || !weight_lens[i]) return NULL;
             NSString *name = [NSString stringWithUTF8String:weight_names[i]];
-            if (![name hasPrefix:@"@model_path/weights/"] || [name containsString:@".."] || [name containsString:@"\\"]) return NULL;
+            if (!ane_weight_name_valid(name) || wdict[name]) return NULL;
             NSData *data = [NSData dataWithBytes:weight_datas[i] length:weight_lens[i]];
             wdict[name] = @{@"offset": @0, @"data": data};
         }
@@ -122,28 +123,12 @@ ANEKernelHandle *ane_bridge_compile_multi_weights(
             ![mdl respondsToSelector:@selector(unloadWithQoS:error:)] ||
             ![mdl respondsToSelector:@selector(evaluateWithQoS:options:request:error:)]) return NULL;
 
-        // Pre-populate temp dir
-        id hx = ((id(*)(id,SEL))objc_msgSend)(mdl, @selector(hexStringIdentifier));
-        NSString *td = [NSTemporaryDirectory() stringByAppendingPathComponent:hx];
-        NSFileManager *fm = [NSFileManager defaultManager];
-        [fm createDirectoryAtPath:[td stringByAppendingPathComponent:@"weights"]
-            withIntermediateDirectories:YES attributes:nil error:nil];
-        [milData writeToFile:[td stringByAppendingPathComponent:@"model.mil"] atomically:YES];
-
-        for (int i = 0; i < n_weights; i++) {
-            if (!weight_names[i] || !weight_datas[i] || !weight_lens[i]) return NULL;
-            NSString *name = [NSString stringWithUTF8String:weight_names[i]];
-            if (![name hasPrefix:@"@model_path/weights/"] || [name containsString:@".."] || [name containsString:@"\\"]) return NULL;
-            // Extract filename from path like "@model_path/weights/wq.bin" -> "weights/wq.bin"
-            NSString *relPath = name;
-            if ([name hasPrefix:@"@model_path/"]) {
-                relPath = [name substringFromIndex:12];
-            }
-            NSString *fullPath = [td stringByAppendingPathComponent:relPath];
-            NSString *dir = [fullPath stringByDeletingLastPathComponent];
-            [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-            NSData *data = [NSData dataWithBytes:weight_datas[i] length:weight_lens[i]];
-            [data writeToFile:fullPath atomically:YES];
+        id identifier = ((id(*)(id,SEL))objc_msgSend)(mdl, @selector(hexStringIdentifier));
+        NTANETemporaryFiles *files = ane_acquire_files(NSTemporaryDirectory(), identifier);
+        if (!files || !ane_prepare_files(files, milData, wdict)) {
+            fprintf(stderr, "ane_bridge: temporary inputs unavailable or inconsistent (%s, errno=%d)\n",
+                files ? "prepare" : "acquire", errno);
+            return NULL;
         }
 
         // Compile
@@ -151,7 +136,6 @@ ANEKernelHandle *ane_bridge_compile_multi_weights(
                 mdl, @selector(compileWithQoS:options:error:), 21, @{}, &e)) {
             fprintf(stderr, "ane_bridge: ANE compile failed: %s\n",
                     e ? [[e description] UTF8String] : "unknown");
-            [fm removeItemAtPath:td error:nil];
             return NULL;
         }
 
@@ -169,7 +153,6 @@ ANEKernelHandle *ane_bridge_compile_multi_weights(
         if (!loaded) {
             fprintf(stderr, "ane_bridge: ANE load failed after retry: %s\n",
                     e ? [[e description] UTF8String] : "unknown");
-            [fm removeItemAtPath:td error:nil];
             return NULL;
         }
 
@@ -179,11 +162,10 @@ ANEKernelHandle *ane_bridge_compile_multi_weights(
         ANEKernelHandle *k = (ANEKernelHandle *)calloc(1, sizeof(ANEKernelHandle));
         if (!k) {
             ((BOOL(*)(id,SEL,unsigned int,NSError**))objc_msgSend)(mdl, @selector(unloadWithQoS:error:), 21, &e);
-            [fm removeItemAtPath:td error:nil];
             return NULL;
         }
         k->model = mdl;
-        k->tmpDir = td;
+        k->files = files;
         k->nInputs = n_inputs;
         k->nOutputs = n_outputs;
         k->inputBytes = (size_t *)malloc(n_inputs * sizeof(size_t));
@@ -301,9 +283,6 @@ void ane_bridge_free(ANEKernelHandle *kernel) {
             if (kernel->ioInputs && kernel->ioInputs[i]) CFRelease(kernel->ioInputs[i]);
         for (int i = 0; i < kernel->nOutputs; i++)
             if (kernel->ioOutputs && kernel->ioOutputs[i]) CFRelease(kernel->ioOutputs[i]);
-        if (kernel->tmpDir) {
-            [[NSFileManager defaultManager] removeItemAtPath:kernel->tmpDir error:nil];
-        }
         free(kernel->ioInputs);
         free(kernel->ioOutputs);
         free(kernel->inputBytes);
@@ -312,7 +291,7 @@ void ane_bridge_free(ANEKernelHandle *kernel) {
         // Explicitly nil Objective-C objects to trigger ARC release before freeing struct
         kernel->model = nil;
         kernel->request = nil;
-        kernel->tmpDir = nil;
+        kernel->files = nil;
 
         free(kernel);
     }
