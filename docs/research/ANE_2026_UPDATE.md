@@ -47,3 +47,10 @@ señala la sensibilidad de down-projection a cancelación. Esto motivó probar d
 en Metal. En el fixture local redujo el error de logits de 4,14% a 2,55%, pero no
 lo eliminó. Esa reducción no prueba por sí sola cuál es la causa interna en M3.
 El backend queda optativo y aproximado; ver los criterios explícitos en el runbook.
+
+
+Actualización local 2026-12-12: al aislar salidas intermedias en M3, gate/up ANE
+presentaron mucho menos error que la ruta no lineal. Conservar también SiLU y el
+producto en Metal redujo el L2 de logits del fixture a 0,176%. La implementación
+actual usa proyecciones gate/up concatenadas en ANE. Ver la revisión del runbook;
+los números anteriores describen la variante histórica, no la ruta vigente.

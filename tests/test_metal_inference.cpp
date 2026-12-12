@@ -1,5 +1,6 @@
 #include "model/transformer.h"
 #include "core/device.h"
+#include "inference/tokenizer.h"
 #ifdef NT_ANE
 #include "ane/vendor/ane_bridge.h"
 #endif
@@ -8,18 +9,31 @@
 #include <cstdio>
 #include <cstdlib>
 
-static std::vector<float> run(const char* path, bool streaming, bool sequential, bool ane) {
+static std::vector<float> run(const char* path, bool streaming, bool sequential, bool ane,
+    const char* prompt = nullptr, int continuation = 0) {
     setenv("NT_ANE_LAYERS", ane ? "1" : "0", 1);
     auto& device = nt::CUDADevice::instance();
     if (!device.init()) return {};
     size_t free_before = device.free_vram();
     auto model = std::make_unique<nt::Transformer>();
     if (!model->load(path, 64, streaming)) return {};
-    const int tokens[] = {1, 7, 15, 19, 21, 35, 11};
+    std::vector<int> tokens = {1, 7, 15, 19, 21, 35, 11};
+    if (prompt) {
+        nt::Tokenizer tokenizer;
+        tokenizer.init(model->vocab(), model->config().bos_token_id, model->config().eos_token_id);
+        tokens = tokenizer.encode(prompt);
+    }
+    if (tokens.size() < 2 || tokens.size() > 64) return {};
     float* logits = nullptr;
     if (sequential) {
-        for (int i = 0; i < 7; ++i) logits = model->forward(tokens + i, 1, i);
-    } else logits = model->forward(tokens, 7, 0);
+        for (int i = 0; i < int(tokens.size()); ++i) logits = model->forward(tokens.data() + i, 1, i);
+    } else logits = model->forward(tokens.data(), int(tokens.size()), 0);
+    // Same teacher-forced tokens on both paths isolate propagation through KV
+    // state from divergence caused by sampling different tokens.
+    for (int step = 0; step < continuation; ++step) {
+        int token = 11 + step;
+        logits = model->forward(&token, 1, int(tokens.size()) + step);
+    }
     std::vector<float> result(model->config().vocab_size);
     nt_cuda_memcpy_d2h(result.data(), logits, result.size() * sizeof(float));
     model.reset();
@@ -62,8 +76,20 @@ int main() {
     size_t before = nt::ane::FusedFFN::evaluation_count();
     // This opt-in backend computes gate/up in FP16. Require the same greedy
     // decision and cosine > .999, and separately bound/report relative L2.
-    if (!compare("ANE first FFN vs Metal (approximate FP16)", ref, run(path, false, false, true), .03)) return 1;
+    if (!compare("ANE projections vs Metal (approximate FP16)", ref, run(path, false, false, true), .005)) return 1;
     if (nt::ane::FusedFFN::evaluation_count() <= before) { std::puts("FAIL: ANE did not execute; use Q8_0/F16/F32 weights"); return 1; }
+    for (const char* prompt : {"The capital of France is", "Explain why the sky appears blue.",
+        "One two three four five six seven eight nine ten. One two three four five six seven eight nine ten. One two three four five six seven eight nine ten."}) {
+        auto baseline = run(path, false, false, false, prompt);
+        before = nt::ane::FusedFFN::evaluation_count();
+        if (!compare(prompt, baseline, run(path, false, false, true, prompt), .005) ||
+            nt::ane::FusedFFN::evaluation_count() <= before) return 1;
+    }
+    const char* prompt = "The capital of France is";
+    auto continued = run(path, false, false, false, prompt, 3);
+    before = nt::ane::FusedFFN::evaluation_count();
+    if (!compare("3 decode steps after ANE prefill", continued, run(path, false, false, true, prompt, 3), .005) ||
+        nt::ane::FusedFFN::evaluation_count() <= before) return 1;
 #endif
     return 0;
 }

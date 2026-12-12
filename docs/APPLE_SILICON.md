@@ -49,9 +49,10 @@ Metal. Los formatos de kernels no soportados fallan explícitamente.
 
 ## Alcance ANE
 
-`src/ane/ffn.mm` implementa SwiGLU completa en un programa MIL: proyección gate,
-sigmoid, producto SiLU, proyección up, producto y proyección down. Compila una vez
-por capa residente y reutiliza el handle. Empaqueta FP16 en `[1,C,1,32]`, procesa
+`src/ane/ffn.mm` ejecuta gate y up en un programa MIL y concatena sus salidas.
+La inferencia calcula SiLU, el producto y down en Metal FP32. Los modos Gated y
+Full quedan disponibles para experimentos, pero no son la ruta del modelo.
+Compila una vez por capa residente y reutiliza el handle. Empaqueta FP16 en `[1,C,1,32]`, procesa
 tiles de hasta 32 tokens y devuelve FP32 en orden token-major. Decode permanece
 en Metal para no pagar un dispatch ANE por cada proyección/token.
 
@@ -94,7 +95,7 @@ Los smoke tests iniciales generaron texto con Llama 3.2 1B Q8_0, tanto con Metal
 como con `NT_ANE_LAYERS=1`. Sus tiempos cortos incluyen calentamiento y no son
 un benchmark comparativo.
 
-### Precisión observada y criterio de aceptación
+### Medición inicial (2026-12-11; sustituida por la revisión siguiente)
 
 En Llama 3.2 1B Q8_0, siete IDs fijos y contexto 64, Metal por lotes y streaming
 forzado coinciden exactamente con la ejecución token a token. La primera FFN
@@ -111,3 +112,40 @@ del error ANE no quedó aislada: no se atribuye solo a underflow o acumulación.
 
 Se corrigió además la retención de objetos autoreleased en los límites C++/Metal:
 tras cargas y destrucciones consecutivas, el presupuesto vuelve al nivel inicial.
+
+### Revisión de precisión en M3 (2026-12-12)
+
+Se capturó la entrada real de la primera FFN del fixture y se compararon las
+proyecciones con SGEMM CPU (Accelerate), usando los mismos pesos Q8_0 descomprimidos.
+Se compilaron variantes MIL con salidas intermedias para localizar el error.
+
+| Comparación contra CPU FP32 | L2 relativo |
+|---|---:|
+| Gate Metal | 0,000000801 |
+| Up Metal | 0,000000801 |
+| Gate ANE | 0,001166 |
+| Up ANE | 0,001559 |
+| Sigmoid ANE | 0,001203 |
+| SiLU ANE | 0,058821 |
+| Producto gated ANE | 0,007825 |
+| Producto con operandos/pesos redondeados a FP16 en CPU | 0,000476 |
+
+El error crece en la ruta no lineal ANE y no se explica únicamente por el redondeo
+FP16 de las entradas. Estas mediciones no distinguen si la causa interna es la
+aproximación de activación, la fusión del compilador u otra decisión de hardware.
+La formulación explícita exp/add/div no compiló en este M3 y no se incorporó.
+
+La ruta final usa ANE solo para gate/up y Metal para SiLU/producto/down. En el mismo
+fixture, L2 de logits baja de **0,0254559 a 0,00175886** (unas **14,5 veces menos**),
+con máximo absoluto **0,0214791**, coseno **0,999999** y top-1 **220/220**.
+Se endurece el test de modelo a **L2 < 0,005** (antes 0,03), conservando coseno
+> 0,999 y top-1 idéntico. Se amplía a tres prompts y tests de las proyecciones con
+1/31/32/33/65 tokens, entradas/salidas alias y comparación CPU. Sigue siendo FP16
+aproximado y optativo; no se afirma paridad exacta ni mejora de velocidad.
+
+Las pruebas ampliadas pasan en el M3. Los tres prompts adicionales presentan
+L2 de logits de **0,000717420**, **0,000710888** y **0,000613814**, respectivamente;
+todos conservan el mismo top-1. Las proyecciones aisladas en los cinco tamaños de
+tile tienen L2 contra CPU entre **0,000246865 y 0,000256540**.
+Tras tres pasos de decode con los mismos tokens, L2 es **0,000689255**, también
+con top-1 idéntico. La suite final en el M3 pasa **4/4** tests (Debug, Q8_0).

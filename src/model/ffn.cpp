@@ -23,7 +23,8 @@ void FFN::init(
     if (limit && layer_idx >= 0 && layer_idx < std::atoi(limit)) {
         CUDADevice::instance().synchronize();
         ane_ffn_ = ane::FusedFFN::create(w_gate.data(), w_up.data(), w_down.data(),
-            w_gate.dtype(), w_up.dtype(), w_down.dtype(), hidden_size_, intermediate_size_, false);
+            w_gate.dtype(), w_up.dtype(), w_down.dtype(), hidden_size_, intermediate_size_,
+            ane::FusedFFN::Output::Projections);
         fprintf(stderr, "ANE FFN layer %d: %s\n", layer_idx, ane_ffn_ ? "compiled (prefill only)" : "Metal fallback");
     }
 #endif
@@ -112,7 +113,18 @@ void FFN::forward(
 #ifdef NT_ANE
     if (ane_ffn_ && !delta_mode_ && seq_len > 1) {
         CUDADevice::instance().synchronize();
-        if (ane_ffn_->forward(gate_buf, input, seq_len)) {
+        // The native ANE sigmoid/SiLU path contributes substantially more error
+        // than the projections on M3. Keep the nonlinear operations in FP32.
+        std::vector<float> projections(size_t(seq_len) * 2 * intermediate_size_);
+        if (ane_ffn_->forward(projections.data(), input, seq_len)) {
+            for (int t = 0; t < seq_len; ++t) {
+                const float* row = projections.data() + size_t(t) * 2 * intermediate_size_;
+                std::memcpy(gate_buf + size_t(t) * intermediate_size_, row,
+                    intermediate_size_ * sizeof(float));
+                std::memcpy(up_buf + size_t(t) * intermediate_size_, row + intermediate_size_,
+                    intermediate_size_ * sizeof(float));
+            }
+            cuda::launch_silu_mul(gate_buf, gate_buf, up_buf, seq_len * intermediate_size_, stream);
             cuda::launch_gemm(output, w_down_.data(), gate_buf, seq_len, hidden_size_, intermediate_size_, down_dtype_, stream);
             return;
         }

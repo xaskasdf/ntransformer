@@ -55,8 +55,9 @@ size_t FusedFFN::evaluation_count() {
     return evaluations;
 }
 std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, const void* down,
-    DType gt, DType ut, DType dt, int hidden, int intermediate, bool fuse_down) {
+    DType gt, DType ut, DType dt, int hidden, int intermediate, Output output) {
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
+    const bool fuse_down = output == Output::Full;
     // Bound compilation memory and avoid the historical per-process compile exhaustion.
     if (hidden <= 0 || intermediate <= 0 || hidden % 32 || intermediate % 32 ||
         size_t(hidden) * intermediate > (128ULL << 20) / 6 ||
@@ -85,13 +86,20 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
             "int32 g = const()[name=string(\"g\"), val=int32(1)];\n", hidden, spatial];
         [mil appendString:conv(@"gate", @"x", @"wg", intermediate, hidden)];
         [mil appendString:conv(@"up", @"x", @"wu", intermediate, hidden)];
-        [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> sig = sigmoid(x=gate)[name=string(\"sig\")];\n",intermediate,spatial];
-        [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> silu = mul(x=gate,y=sig)[name=string(\"silu\")];\n",intermediate,spatial];
-        [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> act = mul(x=silu,y=up)[name=string(\"act\")];\n",intermediate,spatial];
-        if (fuse_down) {
-            [mil appendString:conv(@"out", @"act", @"wd", hidden, intermediate)];
-            [mil appendString:@"} -> (out);\n}\n"];
-        } else [mil appendString:@"} -> (act);\n}\n"];
+        if (output == Output::Projections) {
+            [mil appendString:@"int32 axis = const()[name=string(\"axis\"),val=int32(1)];\n"
+                "bool interleave = const()[name=string(\"interleave\"),val=bool(false)];\n"];
+            [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> pair = concat(values=(gate,up),axis=axis,interleave=interleave)[name=string(\"pair\")];\n",2*intermediate,spatial];
+            [mil appendString:@"} -> (pair);\n}\n"];
+        } else {
+            [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> sig = sigmoid(x=gate)[name=string(\"sig\")];\n",intermediate,spatial];
+            [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> silu = mul(x=gate,y=sig)[name=string(\"silu\")];\n",intermediate,spatial];
+            [mil appendFormat:@"tensor<fp16,[1,%d,1,%d]> act = mul(x=silu,y=up)[name=string(\"act\")];\n",intermediate,spatial];
+            if (fuse_down) {
+                [mil appendString:conv(@"out", @"act", @"wd", hidden, intermediate)];
+                [mil appendString:@"} -> (out);\n}\n"];
+            } else [mil appendString:@"} -> (act);\n}\n"];
+        }
         const char* names[] = {"@model_path/weights/wg.bin", "@model_path/weights/wu.bin", "@model_path/weights/wd.bin"};
         const uint8_t* data[] = {blobs[0].data(), blobs[1].data(), blobs[2].data()};
         size_t sizes[] = {blobs[0].size(), blobs[1].size(), blobs[2].size()};
@@ -100,7 +108,7 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
         result->impl_ = std::make_unique<Impl>();
         auto& impl = *result->impl_;
         impl.hidden = hidden;
-        impl.outputs = fuse_down ? hidden : intermediate;
+        impl.outputs = fuse_down ? hidden : intermediate * (output == Output::Projections ? 2 : 1);
         size_t output_bytes = size_t(impl.outputs) * spatial * sizeof(__fp16);
         impl.kernel = ane_bridge_compile_multi_weights(mil.UTF8String, [mil lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
             names, data, sizes, fuse_down ? 3 : 2, 1, &io_bytes, 1, &output_bytes);

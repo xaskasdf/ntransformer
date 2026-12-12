@@ -4,13 +4,15 @@
 
 namespace nt::ane {
 // Experimental synchronous ANE SwiGLU. Weights are immutable after compilation.
-// Input is [tokens,hidden] FP32. Output is [tokens,hidden] with fuse_down=true,
-// or [tokens,intermediate] otherwise; the latter retains down in Metal.
+// Input is [tokens,hidden] FP32. Output has hidden channels for Full,
+// intermediate channels for Gated, or 2*intermediate for Projections (gate,up).
 // Calls are serialized. The runtime packs channel-major FP16 tiles.
 class FusedFFN {
 public:
+    enum class Output { Full, Gated, Projections };
     static std::shared_ptr<FusedFFN> create(const void* gate, const void* up, const void* down,
-        DType gate_type, DType up_type, DType down_type, int hidden, int intermediate, bool fuse_down = true);
+        DType gate_type, DType up_type, DType down_type, int hidden, int intermediate,
+        Output output = Output::Full);
     ~FusedFFN();
     bool forward(float* output, const float* input, int tokens);
     static size_t evaluation_count();

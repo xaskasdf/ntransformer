@@ -51,5 +51,28 @@ int main() {
     invalid[0] = std::numeric_limits<float>::infinity();
     if (ffn->forward(output.data(), invalid.data(), 1) || output[0] != 123.f) return 1;
     std::printf("PASS: fused ANE FFN, 35 tokens, 3 changing inputs, alias-safe, max abs error=%g\n", max_error);
+    auto pair = nt::ane::FusedFFN::create(gate.data(), up.data(), nullptr, nt::DType::F32,
+        nt::DType::F32, nt::DType::F32, hidden, intermediate, nt::ane::FusedFFN::Output::Projections);
+    if (!pair) return 1;
+    for (int count : {1, 31, 32, 33, 65}) {
+        // Larger output aliases the input; compare both channels across tile boundaries.
+        std::vector<float> values(count * 2 * intermediate), original(count * hidden);
+        for (size_t i = 0; i < original.size(); ++i) values[i] = original[i] = std::sin(float(i + count) * .13f);
+        if (!pair->forward(values.data(), values.data(), count)) return 1;
+        double error2 = 0, reference2 = 0;
+        for (int t = 0; t < count; ++t) for (int c = 0; c < 2 * intermediate; ++c) {
+            const auto& weights = c < intermediate ? gate : up;
+            double expected = 0;
+            for (int k = 0; k < hidden; ++k)
+                expected += double(weights[(c % intermediate) * hidden + k]) * original[t * hidden + k];
+            float actual = values[t * 2 * intermediate + c];
+            if (!std::isfinite(actual)) return 1;
+            error2 += (actual - expected) * (actual - expected);
+            reference2 += expected * expected;
+        }
+        double relative = std::sqrt(error2 / reference2);
+        std::printf("ANE gate/up tokens=%d relative L2=%g\n", count, relative);
+        if (relative > .005) return 1;
+    }
     return 0;
 }
