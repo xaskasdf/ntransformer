@@ -43,7 +43,9 @@ NSString* conv(NSString* output, NSString* input, NSString* weight, int out, int
 struct FusedFFN::Impl {
     ANEKernelHandle* kernel = nullptr;
     int hidden = 0, outputs = 0;
+    Output mode = Output::Full;
     std::vector<__fp16> input, output;
+    std::vector<float> result; // Reused under runtime_mutex; retains largest prefill capacity.
     ~Impl() { ane_bridge_free(kernel); }
 };
 FusedFFN::~FusedFFN() {
@@ -108,6 +110,7 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
         result->impl_ = std::make_unique<Impl>();
         auto& impl = *result->impl_;
         impl.hidden = hidden;
+        impl.mode = output;
         impl.outputs = fuse_down ? hidden : intermediate * (output == Output::Projections ? 2 : 1);
         size_t output_bytes = size_t(impl.outputs) * spatial * sizeof(__fp16);
         impl.kernel = ane_bridge_compile_multi_weights(mil.UTF8String, [mil lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
@@ -119,11 +122,19 @@ std::shared_ptr<FusedFFN> FusedFFN::create(const void* gate, const void* up, con
     }
 }
 bool FusedFFN::forward(float* output, const float* input, int tokens) {
+    return forward_impl(output, input, tokens, false);
+}
+bool FusedFFN::forward_projections(float* output, const float* input, int tokens) {
+    return forward_impl(output, input, tokens, true);
+}
+bool FusedFFN::forward_impl(float* output, const float* input, int tokens, bool planar) {
     if (!output || !input || tokens <= 0) return false;
     std::lock_guard<std::recursive_mutex> lock(runtime_mutex);
     auto& p = *impl_;
+    if (planar && p.mode != Output::Projections) return false;
     // Stage the whole result: callers may alias input/output; failures must not partially overwrite input.
-    std::vector<float> result(size_t(tokens) * p.outputs);
+    // Keep one reusable allocation and unpack directly to the caller's required layout.
+    p.result.resize(size_t(tokens) * p.outputs);
     for (int start = 0; start < tokens; start += spatial) {
         int n = std::min(spatial, tokens - start);
         std::fill(p.input.begin(), p.input.end(), __fp16(0));
@@ -135,13 +146,19 @@ bool FusedFFN::forward(float* output, const float* input, int tokens) {
         size_t bytes = p.input.size() * sizeof(__fp16);
         if (!ane_bridge_write_input(p.kernel, 0, p.input.data(), bytes) || !ane_bridge_eval(p.kernel) ||
             !ane_bridge_read_output(p.kernel, 0, p.output.data(), p.output.size() * sizeof(__fp16))) return false;
-        for (int c = 0; c < p.outputs; ++c) for (int t = 0; t < n; ++t) {
-            float value = float(p.output[size_t(c) * spatial + t]);
-            if (!std::isfinite(value)) return false;
-            result[size_t(start + t) * p.outputs + c] = value;
+        const size_t stride = planar ? p.outputs / 2 : p.outputs;
+        for (int c = 0; c < p.outputs; ++c) {
+            size_t base = planar
+                ? (size_t(c / stride) * tokens + start) * stride + c % stride
+                : size_t(start) * stride + c;
+            for (int t = 0; t < n; ++t) {
+                float value = float(p.output[size_t(c) * spatial + t]);
+                if (!std::isfinite(value)) return false;
+                p.result[base + size_t(t) * stride] = value;
+            }
         }
     }
-    std::copy(result.begin(), result.end(), output);
+    std::copy(p.result.begin(), p.result.end(), output);
     ++evaluations;
     return true;
 }

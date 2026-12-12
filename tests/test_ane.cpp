@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <algorithm>
 
 int main() {
     if (ane_bridge_init() != 0) { std::puts("SKIP: private ANE runtime unavailable"); return 77; }
@@ -54,11 +55,14 @@ int main() {
     auto pair = nt::ane::FusedFFN::create(gate.data(), up.data(), nullptr, nt::DType::F32,
         nt::DType::F32, nt::DType::F32, hidden, intermediate, nt::ane::FusedFFN::Output::Projections);
     if (!pair) return 1;
-    for (int count : {1, 31, 32, 33, 65}) {
+    for (int count : {1, 31, 32, 33, 65, 7, 32}) {
         // Larger output aliases the input; compare both channels across tile boundaries.
         std::vector<float> values(count * 2 * intermediate), original(count * hidden);
         for (size_t i = 0; i < original.size(); ++i) values[i] = original[i] = std::sin(float(i + count) * .13f);
         if (!pair->forward(values.data(), values.data(), count)) return 1;
+        std::vector<float> planar(values.size());
+        std::copy(original.begin(), original.end(), planar.begin());
+        if (!pair->forward_projections(planar.data(), planar.data(), count)) return 1;
         double error2 = 0, reference2 = 0;
         for (int t = 0; t < count; ++t) for (int c = 0; c < 2 * intermediate; ++c) {
             const auto& weights = c < intermediate ? gate : up;
@@ -66,6 +70,8 @@ int main() {
             for (int k = 0; k < hidden; ++k)
                 expected += double(weights[(c % intermediate) * hidden + k]) * original[t * hidden + k];
             float actual = values[t * 2 * intermediate + c];
+            float split = planar[(size_t(c / intermediate) * count + t) * intermediate + c % intermediate];
+            if (!std::isfinite(split) || std::fabs(split - actual) > 1e-6f) return 1;
             if (!std::isfinite(actual)) return 1;
             error2 += (actual - expected) * (actual - expected);
             reference2 += expected * expected;
@@ -74,5 +80,20 @@ int main() {
         std::printf("ANE gate/up tokens=%d relative L2=%g\n", count, relative);
         if (relative > .005) return 1;
     }
+    // Fail on a later tile after successful evaluations: neither output layout
+    // may publish a partial result, including when input aliases the output.
+    for (bool planar : {false, true}) {
+        std::vector<float> values(65 * 2 * intermediate, 1.f);
+        values[64 * hidden] = std::numeric_limits<float>::infinity();
+        auto saved = values;
+        size_t before = nt::ane::FusedFFN::evaluation_count();
+        bool ok = planar ? pair->forward_projections(values.data(), values.data(), 65)
+                         : pair->forward(values.data(), values.data(), 65);
+        if (ok || values != saved || nt::ane::FusedFFN::evaluation_count() != before) return 1;
+        values[64 * hidden] = 1.f;
+        if (!pair->forward_projections(values.data(), values.data(), 65)) return 1;
+    }
+    if (ffn->forward_projections(output.data(), invalid.data(), 1) || output[0] != 123.f) return 1;
+    std::puts("PASS: planar projections, scratch reuse, aliasing and later-tile failure atomicity");
     return 0;
 }

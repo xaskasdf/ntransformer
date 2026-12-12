@@ -149,3 +149,53 @@ todos conservan el mismo top-1. Las proyecciones aisladas en los cinco tamaños 
 tile tienen L2 contra CPU entre **0,000246865 y 0,000256540**.
 Tras tres pasos de decode con los mismos tokens, L2 es **0,000689255**, también
 con top-1 idéntico. La suite final en el M3 pasa **4/4** tests (Debug, Q8_0).
+
+### Buffers y benchmark reproducible (2026-12-12)
+
+La salida `forward_projections` entrega gate/up en dos matrices contiguas,
+directamente en el formato del workspace Metal. Se elimina el vector intermedio
+de la FFN y su copia/reordenamiento. El runtime conserva un único staging FP32
+reutilizable por programa ANE, protegido por el mismo mutex que la evaluación.
+Su capacidad crece hasta el mayor prefill observado: aproximadamente
+`tokens * 2 * intermediate * sizeof(float)` por capa habilitada, retenidos hasta
+destruir el programa. Esto reduce asignaciones repetidas a cambio de retener memoria.
+
+Se conserva el staging completo para permitir alias input/output y publicar la
+salida solo después de validar todos los tiles. No se elimina la sincronización
+Metal ni se comparte directamente un IOSurface con Metal. Los tests cubren ambos
+formatos, tamaños crecientes/decrecientes y fallo en el tercer tile sin sobrescribir
+la salida; una evaluación válida posterior reutiliza correctamente el buffer.
+En el M3 pasan **4/4** tests Debug con ANE/Q8_0 y **3/3** con Metal/Q4_K_M.
+Los errores de logits permanecen iguales a los de la revisión de precisión.
+
+`benchmark_apple` se construye con `BUILD_TESTING=ON`, pero no se registra en
+CTest. Mide el prefill completo y sincroniza GPU en cada muestra. Separa la carga
+y compilación, descarta dos calentamientos, informa mínimo/mediana/p90 y comprueba
+que todas las capas ANE solicitadas hayan ejecutado cada prefill. Usa IDs fijos;
+no mide tokenización, decode, energía ni calidad de generación.
+
+```bash
+cmake -S . -B build/apple-release -DUSE_METAL=ON -DUSE_ANE=ON \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNTRANSFORMER_BUILD_NTRPU_SIM=OFF
+cmake --build build/apple-release --parallel 4
+export NT_TEST_MODEL=/path/to/llama-3.2-1b-instruct-q8_0.gguf
+NT_ANE_LAYERS=0 build/apple-release/src/metal/benchmark_apple 32 15
+NT_ANE_LAYERS=1 build/apple-release/src/metal/benchmark_apple 32 15
+```
+
+Medianas de prefill completo en milisegundos, M3/16 GiB, Llama 3.2 1B Q8_0,
+Release, 15 muestras después de dos calentamientos. Comparación consecutiva
+del binario previo (`3c6b62c`) y el nuevo, sin builds/tests simultáneos:
+
+| Tokens | Metal previo | ANE 1 capa previo | Metal nuevo | ANE 1 capa nuevo |
+|---:|---:|---:|---:|---:|
+| 7 | 48,039 | 50,714 | 48,051 | 50,804 |
+| 32 | 197,488 | 197,668 | 197,638 | 198,084 |
+| 64 | 399,183 | 398,985 | 399,178 | 398,808 |
+
+Los cambios de mediana antes/después son menores al 0,3%: no demuestran una
+mejora relevante de velocidad. Una capa ANE resulta aproximadamente un 5,7%
+más lenta que Metal con siete tokens y queda cerca de Metal con 32/64 tokens.
+La carga/compilación, fuera de las muestras, tomó 176–180 ms con Metal y
+339–377 ms con una capa ANE en esta comparación. Los 17 prefills de cada caso
+híbrido ejecutaron ANE efectivamente. Se mantiene deshabilitado por defecto.

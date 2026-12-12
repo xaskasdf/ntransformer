@@ -15,11 +15,15 @@ public:
         Output output = Output::Full);
     ~FusedFFN();
     bool forward(float* output, const float* input, int tokens);
+    // Projections only: contiguous [gate tokens*intermediate, up tokens*intermediate]
+    // for the Metal FFN workspace. Input/output may alias; failure leaves output unchanged.
+    bool forward_projections(float* output, const float* input, int tokens);
     static size_t evaluation_count();
     FusedFFN(const FusedFFN&) = delete;
     FusedFFN& operator=(const FusedFFN&) = delete;
 private:
     FusedFFN() = default;
+    bool forward_impl(float* output, const float* input, int tokens, bool planar);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

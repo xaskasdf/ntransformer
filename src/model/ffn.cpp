@@ -115,15 +115,7 @@ void FFN::forward(
         CUDADevice::instance().synchronize();
         // The native ANE sigmoid/SiLU path contributes substantially more error
         // than the projections on M3. Keep the nonlinear operations in FP32.
-        std::vector<float> projections(size_t(seq_len) * 2 * intermediate_size_);
-        if (ane_ffn_->forward(projections.data(), input, seq_len)) {
-            for (int t = 0; t < seq_len; ++t) {
-                const float* row = projections.data() + size_t(t) * 2 * intermediate_size_;
-                std::memcpy(gate_buf + size_t(t) * intermediate_size_, row,
-                    intermediate_size_ * sizeof(float));
-                std::memcpy(up_buf + size_t(t) * intermediate_size_, row + intermediate_size_,
-                    intermediate_size_ * sizeof(float));
-            }
+        if (ane_ffn_->forward_projections(gate_buf, input, seq_len)) {
             cuda::launch_silu_mul(gate_buf, gate_buf, up_buf, seq_len * intermediate_size_, stream);
             cuda::launch_gemm(output, w_down_.data(), gate_buf, seq_len, hidden_size_, intermediate_size_, down_dtype_, stream);
             return;
